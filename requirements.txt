@@ -1,0 +1,7 @@
+opencv-python>=4.10.0
+numpy>=2.0.0
+pyvirtualcam>=0.15.0
+pillow>=10.0.0
+pystray>=0.19.5
+cv2-enumerate-cameras>=1.4.0
+pyinstaller>=6.10.0

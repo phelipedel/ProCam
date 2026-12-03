@@ -1,0 +1,18 @@
+# Python / ambientes virtuais
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# PyInstaller / builds e executáveis pesados (publicados na aba Releases!)
+build/
+dist/
+*.spec
+*.exe
+
+# Configurações locais do usuário
+procam_config.json
+procam_config.json.bak
+*.log
