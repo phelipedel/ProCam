@@ -5,7 +5,9 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import messagebox
+
+import customtkinter as ctk
 
 import cv2
 import numpy as np
@@ -16,7 +18,7 @@ from cv2_enumerate_cameras import enumerate_cameras
 
 
 APP_NAME = "ProCam"
-APP_VERSION = "1.3"
+APP_VERSION = "1.4"
 
 
 def get_app_dir() -> str:
@@ -213,8 +215,8 @@ COLOR_PRESETS = {
     "Noite (+Luz)": (14, 10, 26, 8, 10),
 }
 
-PREVIEW_W = 512
-PREVIEW_H = 288
+PREVIEW_W = 656
+PREVIEW_H = 368
 
 
 def load_config() -> dict:
@@ -1134,7 +1136,7 @@ class CameraEngine:
                 now = time.perf_counter()
                 if self.preview_active and (now - last_preview_t) >= 0.045:
                     last_preview_t = now
-                    cv2.resize(y_plane, (PREVIEW_W, PREVIEW_H), dst=p_y, interpolation=cv2.INTER_NEAREST)
+                    cv2.resize(y_plane, (PREVIEW_W, PREVIEW_H), dst=p_y, interpolation=cv2.INTER_LINEAR)
                     cv2.resize(u_plane, (PREVIEW_W // 2, PREVIEW_H // 2), dst=p_u, interpolation=cv2.INTER_NEAREST)
                     cv2.resize(v_plane, (PREVIEW_W // 2, PREVIEW_H // 2), dst=p_v, interpolation=cv2.INTER_NEAREST)
                     cv2.cvtColor(p_i420, cv2.COLOR_YUV2RGB_I420, dst=p_rgb_buf)
@@ -1177,11 +1179,117 @@ class CameraEngine:
                 self._emit_status("stopped", "Transmissão parada")
 
 
-class ProCamApp:
-    def __init__(self, root: tk.Tk):
+# ---------------------------------------------------------------------------
+# Design Tokens — Obsidian Cinema Studio + Optical Cyan Precision
+# ---------------------------------------------------------------------------
+PALETTE = {
+    "bg_app": "#0A0B0F",
+    "bg_surface": "#11131A",
+    "bg_elevated": "#171B24",
+    "bg_recessed": "#0D0F15",
+    "bg_hover": "#1F2534",
+    "border": "#1E2331",
+    "border_strong": "#2C3448",
+    "text_primary": "#F2F4F8",
+    "text_secondary": "#929CB2",
+    "text_muted": "#5E677D",
+    "accent_cyan": "#38BDF8",
+    "accent_cyan_dim": "#10283B",
+    "accent_blue": "#2563EB",
+    "accent_blue_hover": "#1D4ED8",
+    "accent_violet": "#A78BFA",
+    "live_green": "#4ADE80",
+    "live_green_bg": "#0D2418",
+    "live_green_border": "#1D5A39",
+    "rtx_green": "#16A34A",
+    "fsr_red": "#E11D48",
+    "warn_amber": "#FBBF24",
+    "warn_bg": "#2B210C",
+    "warn_border": "#5A4214",
+    "danger_red": "#F87171",
+    "danger_bg": "#2C1418",
+    "danger_border": "#5B252D",
+    "teal_text": "#5EEAD4",
+    "teal_bg": "#0E2A2A",
+    "teal_hover": "#153D3D",
+    "teal_border": "#1F5858",
+}
+
+STAGE_W = PREVIEW_W
+STAGE_H = PREVIEW_H
+STAGE_RADIUS = 12
+
+LENS_SUBTITLES = {
+    "padrao": "Original • Max FPS",
+    "24mm": "Grande-angular 1x",
+    "35mm": "Angular suave",
+    "50mm": "Olho humano",
+    "85mm": "Retrato & Bokeh",
+    "135mm": "Teleobjetiva",
+}
+
+CLEAN_PRESETS = [
+    ("Desligado", "0% / 0%", 0, 0),
+    ("Leve (Dia)", "25% / 25%", 25, 25),
+    ("Pouca Luz", "55% / 30%", 55, 30),
+    ("Máx. Limpeza", "80% / 20%", 80, 20),
+]
+
+FONT_UI = "Segoe UI"
+FONT_MONO = "Consolas"
+
+
+def _apply_windows_dark_titlebar(window: tk.Misc, hex_caption: str = "#0A0B0F") -> None:
+    """Aplica barra de título escura nativa no Windows 10/11 para integração sem cortes."""
+    if sys.platform != "win32":
+        return
+    try:
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        if not hwnd:
+            hwnd = window.winfo_id()
+        dark_val = ctypes.c_int(1)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, 20, ctypes.byref(dark_val), ctypes.sizeof(dark_val)
+        )
+        # DWMWA_CAPTION_COLOR = 35 (formato COLORREF 0x00BBGGRR)
+        h = hex_caption.lstrip("#")
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        colorref = ctypes.c_int((b << 16) | (g << 8) | r)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, 35, ctypes.byref(colorref), ctypes.sizeof(colorref)
+        )
+        # DWMWA_BORDER_COLOR = 34
+        border_ref = ctypes.c_int((0x31 << 16) | (0x23 << 8) | 0x1E)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, 34, ctypes.byref(border_ref), ctypes.sizeof(border_ref)
+        )
+    except Exception:
+        pass
+
+
+def _build_rounded_corner_mask(width: int, height: int, radius: int) -> Image.Image:
+    """Cria máscara alpha suave para arredondar os cantos do preview ao vivo."""
+    scale = 2
+    mask = Image.new("L", (width * scale, height * scale), 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rounded_rectangle(
+        [0, 0, width * scale - 1, height * scale - 1],
+        radius=radius * scale,
+        fill=255,
+    )
+    return mask.resize((width, height), Image.Resampling.LANCZOS)
+
+
+class ProCamStudioApp:
+    """Novo painel estúdio widescreen para o ProCam (v1.4)."""
+
+    def __init__(self, root: ctk.CTk, demo_mode: bool = False):
         self.root = root
+        self.demo_mode = demo_mode
+
         self.root.title(f"{APP_NAME} v{APP_VERSION} — Estúdio de Câmera Virtual")
-        self.root.configure(bg="#111319")
+        self.root.configure(fg_color=PALETTE["bg_app"])
         self.root.resizable(False, False)
 
         ico_path = get_resource_path("procam.ico")
@@ -1202,10 +1310,19 @@ class ProCamApp:
         self._save_after_id = None
         self._tray_icon: pystray.Icon | None = None
         self._is_hidden_to_tray = False
-        self._lens_buttons: dict[str, tk.Button] = {}
-        self._upscale_buttons: dict[str, tk.Button] = {}
 
-        # Variáveis
+        # Máscara e fundo pré-renderizados para cantos arredondados perfeitos no canvas
+        self._stage_mask = _build_rounded_corner_mask(STAGE_W, STAGE_H, STAGE_RADIUS)
+        self._stage_bg_img = Image.new("RGB", (STAGE_W, STAGE_H), (17, 19, 26))
+
+        # Referências de controles interativos
+        self._lens_cards: dict[str, ctk.CTkButton] = {}
+        self._upscale_cards: dict[str, ctk.CTkButton] = {}
+        self._color_preset_btns: dict[str, ctk.CTkButton] = {}
+        self._clean_preset_btns: list[tuple[ctk.CTkButton, int, int]] = []
+        self._tab_frames: dict[str, ctk.CTkFrame] = {}
+
+        # Variáveis de estado (100% compatíveis com procam_config.json)
         self.var_camera = tk.StringVar()
         self.var_res = tk.StringVar()
         self.var_fps = tk.StringVar(value=f"{int(self.cfg['fps'])} FPS")
@@ -1238,153 +1355,231 @@ class ProCamApp:
 
         self._apply_engine_params()
         self._apply_color_params()
-        self._setup_styles()
         self._build_ui()
         self._populate_cameras()
+        _apply_windows_dark_titlebar(self.root, PALETTE["bg_app"])
 
-        self.root.bind("<Unmap>", self._on_window_unmap)
-        self.root.bind("<Map>", self._on_window_map)
-        self.root.protocol("WM_DELETE_WINDOW", self.quit_app)
+        if not self.demo_mode:
+            self.root.bind("<Unmap>", self._on_window_unmap)
+            self.root.bind("<Map>", self._on_window_map)
+            self.root.protocol("WM_DELETE_WINDOW", self.quit_app)
+            self._start_tray_icon()
+            self._ui_tick()
+            self.root.after(150, self.start_camera)
+        else:
+            self._setup_demo_showcase()
 
-        self._start_tray_icon()
-        self._ui_tick()
-        self.root.after(150, self.start_camera)
+    # -----------------------------------------------------------------------
+    # Helpers de Componentes Visuais
+    # -----------------------------------------------------------------------
+    def _create_slider_row(
+        self,
+        parent: ctk.CTkFrame,
+        label_text: str,
+        var: tk.DoubleVar,
+        from_: float,
+        to: float,
+        command,
+        accent: str = PALETTE["accent_cyan"],
+        default_val: float = 0.0,
+        bold: bool = False,
+        steps: int | None = None,
+        pady_bottom: int = 8,
+    ) -> ctk.CTkLabel:
+        block = ctk.CTkFrame(parent, fg_color="transparent")
+        block.pack(fill="x", pady=(0, pady_bottom))
 
-    def _setup_styles(self):
-        style = ttk.Style()
-        try:
-            style.theme_use("clam")
-        except Exception:
-            pass
+        top = ctk.CTkFrame(block, fg_color="transparent")
+        top.pack(fill="x", pady=(0, 3))
 
-        bg = "#111319"
-        card = "#1a1e29"
-        fg = "#f1f5f9"
-        accent = "#3b82f6"
+        ctk.CTkLabel(
+            top,
+            text=label_text,
+            text_color=PALETTE["text_primary"] if bold else PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=12, weight="bold" if bold else "normal"),
+            anchor="w",
+        ).pack(side="left")
 
-        style.configure(".", background=bg, foreground=fg, font=("Segoe UI", 9))
-        style.configure("TNotebook", background=bg, borderwidth=0, tabmargins=[0, 0, 0, 0])
-        style.configure(
-            "TNotebook.Tab",
-            background="#1a1e29",
-            foreground="#94a3b8",
-            padding=[8, 7],
-            borderwidth=0,
-            font=("Segoe UI Semibold", 8),
+        val_pill = ctk.CTkLabel(
+            top,
+            text="0",
+            text_color=accent,
+            fg_color=PALETTE["bg_elevated"],
+            corner_radius=6,
+            width=58,
+            height=21,
+            font=ctk.CTkFont(family=FONT_MONO, size=11, weight="bold"),
         )
-        style.map(
-            "TNotebook.Tab",
-            background=[("selected", "#252b3b"), ("active", "#202636")],
-            foreground=[("selected", "#ffffff"), ("active", "#e2e8f0")],
-        )
+        val_pill.pack(side="right")
 
-        style.configure(
-            "TCombobox",
-            fieldbackground="#0f1218",
-            background="#252b3b",
-            foreground=fg,
-            arrowcolor=fg,
-            bordercolor="#2e364a",
-            lightcolor="#2e364a",
-            darkcolor="#2e364a",
-        )
-        style.map(
-            "TCombobox",
-            fieldbackground=[("readonly", "#0f1218")],
-            foreground=[("readonly", fg)],
-            selectbackground=[("readonly", "#0f1218")],
-            selectforeground=[("readonly", fg)],
-        )
+        # Detalhe tátil: duplo clique na pílula de valor reseta o controle para o neutro
+        def _reset_single(_event):
+            var.set(default_val)
+            command(default_val)
 
-        style.configure(
-            "TScale",
-            background=card,
-            troughcolor="#0f1218",
-            sliderthickness=14,
-            bordercolor=card,
-            lightcolor=accent,
-            darkcolor=accent,
-        )
-        style.configure("TCheckbutton", background=card, foreground=fg)
-        style.map("TCheckbutton", background=[("active", card)])
+        val_pill.configure(cursor="hand2")
+        val_pill.bind("<Double-Button-1>", _reset_single)
 
-    def _make_btn(self, parent, text, command, bg="#252b3b", fg="#f8fafc", hover="#334155", width=None, pady=6):
-        btn = tk.Button(
-            parent,
-            text=text,
+        slider_kwargs = dict(
+            master=block,
+            from_=from_,
+            to=to,
+            variable=var,
             command=command,
-            bg=bg,
-            fg=fg,
-            activebackground=hover,
-            activeforeground="#ffffff",
-            relief="flat",
-            bd=0,
-            padx=10,
-            pady=pady,
-            cursor="hand2",
-            font=("Segoe UI Semibold", 9),
+            height=15,
+            corner_radius=8,
+            button_corner_radius=8,
+            button_length=2,
+            fg_color="#23293A",
+            progress_color=accent,
+            button_color="#F1F5F9",
+            button_hover_color="#FFFFFF",
+        )
+        if steps is not None:
+            slider_kwargs["number_of_steps"] = steps
+
+        slider = ctk.CTkSlider(**slider_kwargs)
+        slider.pack(fill="x")
+        return val_pill
+
+    def _create_option_menu(
+        self,
+        parent: ctk.CTkFrame,
+        variable: tk.StringVar,
+        values: list[str],
+        command,
+        width: int = 160,
+    ) -> ctk.CTkOptionMenu:
+        return ctk.CTkOptionMenu(
+            parent,
+            variable=variable,
+            values=values if values else ["Nenhuma câmera"],
+            command=command,
             width=width,
+            height=32,
+            corner_radius=8,
+            fg_color=PALETTE["bg_elevated"],
+            button_color=PALETTE["bg_hover"],
+            button_hover_color="#2A3246",
+            dropdown_fg_color=PALETTE["bg_elevated"],
+            dropdown_hover_color=PALETTE["accent_blue"],
+            dropdown_text_color=PALETTE["text_primary"],
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=12),
+            dropdown_font=ctk.CTkFont(family=FONT_UI, size=12),
         )
-        btn.bind("<Enter>", lambda _e: btn.configure(bg=hover))
-        btn.bind("<Leave>", lambda _e: btn.configure(bg=bg))
-        return btn
 
-    def _add_slider_row(self, parent, label_text, var, from_, to, command, val_color="#94a3b8", bold=False):
-        row = tk.Frame(parent, bg="#1a1e29")
-        row.pack(fill="x", pady=(0, 6))
-        font_lbl = ("Segoe UI Semibold", 9) if bold else ("Segoe UI", 9)
-        fg_lbl = "#f8fafc" if bold else "#cbd5e1"
-        tk.Label(row, text=label_text, bg="#1a1e29", fg=fg_lbl, font=font_lbl, width=14, anchor="w").pack(side="left")
-        lbl_val = tk.Label(row, text="", bg="#1a1e29", fg=val_color, font=("Consolas", 9, "bold" if bold else "normal"), width=7, anchor="e")
-        lbl_val.pack(side="right")
-        scl = ttk.Scale(row, from_=from_, to=to, variable=var, command=command)
-        scl.pack(side="left", fill="x", expand=True, padx=6)
-        return lbl_val
-
+    # -----------------------------------------------------------------------
+    # Construção da Interface Principal (Widescreen 2 Colunas)
+    # -----------------------------------------------------------------------
     def _build_ui(self):
-        outer = tk.Frame(self.root, bg="#111319", padx=14, pady=12)
-        outer.pack(fill="both", expand=True)
-
-        # Cabeçalho
-        header = tk.Frame(outer, bg="#111319")
-        header.pack(fill="x", pady=(0, 8))
-
-        tk.Label(header, text="ProCam", bg="#111319", fg="#38bdf8", font=("Segoe UI", 15, "bold")).pack(side="left")
-
-        self.lbl_badge = tk.Label(
-            header,
-            text="● INICIANDO...",
-            bg="#1e293b",
-            fg="#fbbf24",
-            font=("Segoe UI Semibold", 8),
-            padx=8,
-            pady=3,
+        # 1. TOP HEADER BAR
+        header = ctk.CTkFrame(
+            self.root,
+            fg_color=PALETTE["bg_app"],
+            corner_radius=0,
+            height=54,
         )
-        self.lbl_badge.pack(side="left", padx=(8, 0))
+        header.pack(fill="x", padx=18, pady=(12, 8))
 
-        self.lbl_metrics = tk.Label(
-            header,
-            text="Cam: 0 FPS | Saída: 0 FPS • 0.0 ms",
-            bg="#111319",
-            fg="#94a3b8",
-            font=("Consolas", 8),
+        brand_left = ctk.CTkFrame(header, fg_color="transparent")
+        brand_left.pack(side="left", fill="y")
+
+        # Ícone óptico renderizado da engine
+        icon_pil = render_procam_icon(64, active=True)
+        self._brand_icon_ctk = ctk.CTkImage(light_image=icon_pil, dark_image=icon_pil, size=(28, 28))
+        ctk.CTkLabel(brand_left, image=self._brand_icon_ctk, text="").pack(side="left", padx=(0, 9))
+
+        ctk.CTkLabel(
+            brand_left,
+            text=APP_NAME,
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=17, weight="bold"),
+        ).pack(side="left")
+
+        ctk.CTkLabel(
+            brand_left,
+            text=f"v{APP_VERSION}",
+            text_color=PALETTE["text_muted"],
+            fg_color=PALETTE["bg_elevated"],
+            corner_radius=6,
+            width=36,
+            height=20,
+            font=ctk.CTkFont(family=FONT_MONO, size=10, weight="bold"),
+        ).pack(side="left", padx=(7, 12))
+
+        self.badge_frame = ctk.CTkFrame(
+            brand_left,
+            fg_color=PALETTE["warn_bg"],
+            border_color=PALETTE["warn_border"],
+            border_width=1,
+            corner_radius=13,
         )
-        self.lbl_metrics.pack(side="right")
+        self.badge_frame.pack(side="left", pady=2)
+        self.lbl_badge = ctk.CTkLabel(
+            self.badge_frame,
+            text="●  INICIANDO...",
+            text_color=PALETTE["warn_amber"],
+            fg_color="transparent",
+            font=ctk.CTkFont(family=FONT_UI, size=11, weight="bold"),
+            height=20,
+        )
+        self.lbl_badge.pack(padx=11, pady=3)
 
-        # Preview
-        preview_card = tk.Frame(outer, bg="#0b0d12", highlightbackground="#252b3b", highlightthickness=1)
-        preview_card.pack(fill="x")
+        # Telemetria Monospace à Direita
+        telemetry_box = ctk.CTkFrame(
+            header,
+            fg_color=PALETTE["bg_surface"],
+            border_color=PALETTE["border"],
+            border_width=1,
+            corner_radius=10,
+            height=32,
+        )
+        telemetry_box.pack(side="right", pady=1)
+
+        self.lbl_tel_cam = self._add_telemetry_item(telemetry_box, "CAM", "0.0 fps", PALETTE["text_primary"])
+        self._add_telemetry_sep(telemetry_box)
+        self.lbl_tel_out = self._add_telemetry_item(telemetry_box, "SAÍDA", "0.0 fps", PALETTE["accent_cyan"])
+        self._add_telemetry_sep(telemetry_box)
+        self.lbl_tel_ms = self._add_telemetry_item(telemetry_box, "LAT", "0.0 ms", PALETTE["live_green"])
+
+        # Linha divisória sutil abaixo do header
+        ctk.CTkFrame(self.root, fg_color=PALETTE["border"], height=1, corner_radius=0).pack(fill="x", padx=18)
+
+        # 2. WORKSPACE PRINCIPAL (2 COLUNAS)
+        workspace = ctk.CTkFrame(self.root, fg_color="transparent")
+        workspace.pack(fill="both", expand=True, padx=18, pady=(12, 16))
+        workspace.grid_columnconfigure(0, weight=0)
+        workspace.grid_columnconfigure(1, weight=1)
+        workspace.grid_rowconfigure(0, weight=1)
+
+        # -------------------- COLUNA ESQUERDA: STAGE + DOCK --------------------
+        left_col = ctk.CTkFrame(workspace, fg_color="transparent", width=STAGE_W + 20)
+        left_col.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+
+        # Card do Viewfinder 16:9
+        stage_card = ctk.CTkFrame(
+            left_col,
+            fg_color=PALETTE["bg_surface"],
+            border_color=PALETTE["border"],
+            border_width=1,
+            corner_radius=14,
+        )
+        stage_card.pack(fill="x")
+
+        stage_inner = ctk.CTkFrame(stage_card, fg_color=PALETTE["bg_surface"], corner_radius=12)
+        stage_inner.pack(padx=9, pady=(9, 6))
 
         self.preview_canvas = tk.Canvas(
-            preview_card,
-            width=PREVIEW_W,
-            height=PREVIEW_H,
-            bg="#0b0d12",
+            stage_inner,
+            width=STAGE_W,
+            height=STAGE_H,
+            bg=PALETTE["bg_surface"],
             highlightthickness=0,
+            bd=0,
             cursor="fleur",
         )
         self.preview_canvas.pack()
-        self._draw_placeholder("Iniciando ProCam...")
 
         self.preview_canvas.bind("<MouseWheel>", self._on_preview_wheel)
         self.preview_canvas.bind("<ButtonPress-1>", self._on_preview_drag_start)
@@ -1392,148 +1587,541 @@ class ProCamApp:
         self.preview_canvas.bind("<ButtonRelease-1>", self._on_preview_drag_end)
         self.preview_canvas.bind("<Double-Button-1>", lambda _e: self.reset_zoom())
 
-        tk.Label(
-            outer,
-            text="Roda do mouse: Zoom • Arrastar: Enquadrar • Duplo clique: Voltar ao Padrão",
-            bg="#111319",
-            fg="#64748b",
-            font=("Segoe UI", 8),
-        ).pack(anchor="w", pady=(3, 8))
+        # Barra de HUD Óptico abaixo do Viewfinder
+        hud_bar = ctk.CTkFrame(stage_card, fg_color="transparent")
+        hud_bar.pack(fill="x", padx=12, pady=(0, 9))
 
-        # Abas
-        notebook = ttk.Notebook(outer)
-        notebook.pack(fill="x", pady=(0, 8))
+        self.lbl_stage_hud = ctk.CTkLabel(
+            hud_bar,
+            text="Padrão  •  1.00x  •  16:9  •  1080p 60fps",
+            text_color=PALETTE["accent_cyan"],
+            fg_color=PALETTE["bg_recessed"],
+            corner_radius=6,
+            height=22,
+            padx=9,
+            font=ctk.CTkFont(family=FONT_MONO, size=11),
+        )
+        self.lbl_stage_hud.pack(side="left")
 
-        tab_lens = tk.Frame(notebook, bg="#1a1e29", padx=12, pady=10)
-        tab_upscale = tk.Frame(notebook, bg="#1a1e29", padx=12, pady=10)
-        tab_frame = tk.Frame(notebook, bg="#1a1e29", padx=12, pady=10)
-        tab_color = tk.Frame(notebook, bg="#1a1e29", padx=12, pady=10)
-        tab_clean = tk.Frame(notebook, bg="#1a1e29", padx=12, pady=10)
+        ctk.CTkLabel(
+            hud_bar,
+            text="Scroll: Zoom  •  Arrastar: Pan  •  2× Clique: Padrão",
+            text_color=PALETTE["text_muted"],
+            font=ctk.CTkFont(family=FONT_UI, size=11),
+        ).pack(side="right")
 
-        notebook.add(tab_lens, text=" Lentes (mm) ")
-        notebook.add(tab_upscale, text=" FSR / RTX ")
-        notebook.add(tab_frame, text=" Formato & Zoom ")
-        notebook.add(tab_color, text=" Cores & Tons ")
-        notebook.add(tab_clean, text=" Limpeza ")
+        # Dock de Ações Rápidas
+        dock_card = ctk.CTkFrame(
+            left_col,
+            fg_color=PALETTE["bg_surface"],
+            border_color=PALETTE["border"],
+            border_width=1,
+            corner_radius=12,
+        )
+        dock_card.pack(fill="x", pady=(10, 8))
 
-        # ==================== ABA 1: LENTES (mm) ====================
-        tk.Label(tab_lens, text="Escolha a lente (Padrão = máxima leveza em Full HD):", bg="#1a1e29", fg="#f8fafc", font=("Segoe UI Semibold", 9)).pack(anchor="w", pady=(0, 6))
+        dock_row = ctk.CTkFrame(dock_card, fg_color="transparent")
+        dock_row.pack(fill="x", padx=10, pady=10)
 
-        lens_btn_row = tk.Frame(tab_lens, bg="#1a1e29")
-        lens_btn_row.pack(fill="x", pady=(0, 8))
+        self.btn_win_props = ctk.CTkButton(
+            dock_row,
+            text="⚙  Propriedades (Windows)",
+            command=self.open_camera_properties,
+            height=36,
+            corner_radius=9,
+            fg_color=PALETTE["accent_blue"],
+            hover_color=PALETTE["accent_blue_hover"],
+            text_color="#FFFFFF",
+            font=ctk.CTkFont(family=FONT_UI, size=12, weight="bold"),
+        )
+        self.btn_win_props.pack(side="left", fill="x", expand=True, padx=(0, 8))
 
-        for lid, short_lbl, _title, _desc, _z, _k, _bk in LENS_PROFILES:
-            btn = tk.Button(
-                lens_btn_row,
-                text=short_lbl,
+        self.btn_reset = ctk.CTkButton(
+            dock_row,
+            text="↺  Padrão",
+            command=self.reset_zoom,
+            width=92,
+            height=36,
+            corner_radius=9,
+            fg_color=PALETTE["bg_elevated"],
+            hover_color=PALETTE["bg_hover"],
+            border_color=PALETTE["border_strong"],
+            border_width=1,
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=12, weight="bold"),
+        )
+        self.btn_reset.pack(side="left", padx=(0, 8))
+
+        self.btn_preview_quick = ctk.CTkButton(
+            dock_row,
+            text="●  Preview",
+            command=self._toggle_preview_quick,
+            width=98,
+            height=36,
+            corner_radius=9,
+            fg_color=PALETTE["bg_elevated"],
+            hover_color=PALETTE["bg_hover"],
+            border_color=PALETTE["border_strong"],
+            border_width=1,
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=12, weight="bold"),
+        )
+        self.btn_preview_quick.pack(side="left", padx=(0, 8))
+
+        self.btn_tray = ctk.CTkButton(
+            dock_row,
+            text="⬇  Bandeja",
+            command=self.hide_to_tray,
+            width=96,
+            height=36,
+            corner_radius=9,
+            fg_color=PALETTE["teal_bg"],
+            hover_color=PALETTE["teal_hover"],
+            border_color=PALETTE["teal_border"],
+            border_width=1,
+            text_color=PALETTE["teal_text"],
+            font=ctk.CTkFont(family=FONT_UI, size=12, weight="bold"),
+        )
+        self.btn_tray.pack(side="left", padx=(0, 8))
+
+        self.btn_toggle = ctk.CTkButton(
+            dock_row,
+            text="■  Parar",
+            command=self.toggle_camera,
+            width=92,
+            height=36,
+            corner_radius=9,
+            fg_color=PALETTE["danger_bg"],
+            hover_color="#3E1B21",
+            border_color=PALETTE["danger_border"],
+            border_width=1,
+            text_color=PALETTE["danger_red"],
+            font=ctk.CTkFont(family=FONT_UI, size=12, weight="bold"),
+        )
+        self.btn_toggle.pack(side="left")
+
+        # Linha de Status de Saída
+        status_row = ctk.CTkFrame(left_col, fg_color="transparent")
+        status_row.pack(fill="x", padx=2)
+
+        self.lbl_status_dot = ctk.CTkLabel(
+            status_row,
+            text="●",
+            text_color=PALETTE["warn_amber"],
+            font=ctk.CTkFont(family=FONT_UI, size=10),
+        )
+        self.lbl_status_dot.pack(side="left", padx=(0, 6))
+
+        self.lbl_status = ctk.CTkLabel(
+            status_row,
+            text="Selecione 'OBS Virtual Camera' no Discord, Meet, Zoom ou Navegador.",
+            text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11),
+            anchor="w",
+        )
+        self.lbl_status.pack(side="left", fill="x", expand=True)
+
+        # -------------------- COLUNA DIREITA: INSPETOR --------------------
+        inspector = ctk.CTkFrame(
+            workspace,
+            fg_color=PALETTE["bg_surface"],
+            border_color=PALETTE["border"],
+            border_width=1,
+            corner_radius=14,
+            width=418,
+        )
+        inspector.grid(row=0, column=1, sticky="nsew")
+        inspector.pack_propagate(False)
+
+        # Navegação segmentada limpa no topo do inspetor
+        nav_wrap = ctk.CTkFrame(inspector, fg_color="transparent")
+        nav_wrap.pack(fill="x", padx=12, pady=(12, 10))
+
+        self.nav_tabs = ctk.CTkSegmentedButton(
+            nav_wrap,
+            values=["Lentes", "FSR / RTX", "Formato", "Cores", "Limpeza"],
+            command=self._switch_tab,
+            height=34,
+            corner_radius=9,
+            border_width=3,
+            fg_color=PALETTE["bg_recessed"],
+            selected_color=PALETTE["accent_blue"],
+            selected_hover_color=PALETTE["accent_blue_hover"],
+            unselected_color=PALETTE["bg_recessed"],
+            unselected_hover_color=PALETTE["bg_elevated"],
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=12, weight="bold"),
+        )
+        self.nav_tabs.pack(fill="x")
+
+        ctk.CTkFrame(inspector, fg_color=PALETTE["border"], height=1, corner_radius=0).pack(fill="x", padx=12)
+
+        # Container dos painéis do inspetor
+        self.panel_container = ctk.CTkFrame(inspector, fg_color="transparent")
+        self.panel_container.pack(fill="both", expand=True, padx=14, pady=12)
+
+        self._build_tab_lentes()
+        self._build_tab_upscale()
+        self._build_tab_formato()
+        self._build_tab_cores()
+        self._build_tab_limpeza()
+
+        self.nav_tabs.set("Lentes")
+        self._switch_tab("Lentes")
+
+        # Estado visual inicial
+        self._draw_stage_placeholder(
+            title="Iniciando ProCam Studio",
+            subtitle="Preparando captura de baixa latência...",
+            accent=PALETTE["warn_amber"],
+        )
+        self._refresh_lens_ui()
+        self._refresh_upscale_ui()
+        self._refresh_color_preset_ui()
+        self._refresh_clean_preset_ui()
+        self._refresh_preview_button_ui()
+        self._update_all_labels()
+
+    def _add_telemetry_item(self, parent: ctk.CTkFrame, label: str, value: str, color: str) -> ctk.CTkLabel:
+        cell = ctk.CTkFrame(parent, fg_color="transparent")
+        cell.pack(side="left", padx=10, pady=4)
+        ctk.CTkLabel(
+            cell,
+            text=label,
+            text_color=PALETTE["text_muted"],
+            font=ctk.CTkFont(family=FONT_MONO, size=10, weight="bold"),
+        ).pack(side="left", padx=(0, 5))
+        lbl_val = ctk.CTkLabel(
+            cell,
+            text=value,
+            text_color=color,
+            font=ctk.CTkFont(family=FONT_MONO, size=11, weight="bold"),
+            width=56,
+            anchor="e",
+        )
+        lbl_val.pack(side="left")
+        return lbl_val
+
+    def _add_telemetry_sep(self, parent: ctk.CTkFrame) -> None:
+        ctk.CTkFrame(parent, fg_color=PALETTE["border"], width=1, height=16, corner_radius=0).pack(side="left", pady=6)
+
+    def _switch_tab(self, tab_name: str):
+        for name, frame in self._tab_frames.items():
+            if name == tab_name:
+                frame.pack(fill="both", expand=True)
+            else:
+                frame.pack_forget()
+
+    # -----------------------------------------------------------------------
+    # ABA 1: LENTES ÓPTICAS (mm)
+    # -----------------------------------------------------------------------
+    def _build_tab_lentes(self):
+        tab = ctk.CTkFrame(self.panel_container, fg_color="transparent")
+        self._tab_frames["Lentes"] = tab
+
+        hdr = ctk.CTkFrame(tab, fg_color="transparent")
+        hdr.pack(fill="x", pady=(0, 8))
+        ctk.CTkLabel(
+            hdr,
+            text="Perfil de lente óptica",
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=13, weight="bold"),
+        ).pack(side="left")
+        ctk.CTkLabel(
+            hdr,
+            text="2× clique no valor p/ resetar",
+            text_color=PALETTE["text_muted"],
+            font=ctk.CTkFont(family=FONT_UI, size=10),
+        ).pack(side="right")
+
+        # Grid 3x2 de lentes táteis
+        lens_grid = ctk.CTkFrame(tab, fg_color="transparent")
+        lens_grid.pack(fill="x", pady=(0, 10))
+        for col in range(3):
+            lens_grid.grid_columnconfigure(col, weight=1, uniform="lens_col")
+
+        for idx, (lid, short_lbl, _title, _desc, _z, _k, _bk) in enumerate(LENS_PROFILES):
+            r, c = divmod(idx, 3)
+            sub = LENS_SUBTITLES.get(lid, "")
+            btn = ctk.CTkButton(
+                lens_grid,
+                text=f"{short_lbl}\n{sub}",
                 command=lambda x=lid: self.select_lens(x),
-                bg="#252b3b",
-                fg="#e2e8f0",
-                activebackground="#2563eb",
-                activeforeground="#ffffff",
-                relief="flat",
-                bd=0,
-                padx=7,
-                pady=7,
-                cursor="hand2",
-                font=("Segoe UI Semibold", 8),
+                height=44,
+                corner_radius=10,
+                fg_color=PALETTE["bg_elevated"],
+                hover_color=PALETTE["bg_hover"],
+                border_color=PALETTE["border"],
+                border_width=1,
+                text_color=PALETTE["text_primary"],
+                font=ctk.CTkFont(family=FONT_UI, size=11, weight="bold"),
             )
-            btn.pack(side="left", fill="x", expand=True, padx=(0, 4))
-            self._lens_buttons[lid] = btn
+            pad_r = 0 if c == 2 else 6
+            pad_b = 0 if r == 1 else 6
+            btn.grid(row=r, column=c, sticky="ew", padx=(0, pad_r), pady=(0, pad_b))
+            self._lens_cards[lid] = btn
 
-        info_box = tk.Frame(tab_lens, bg="#121620", padx=10, pady=8, highlightbackground="#263044", highlightthickness=1)
-        info_box.pack(fill="x", pady=(0, 10))
-        self.lbl_lens_title = tk.Label(info_box, text="", bg="#121620", fg="#38bdf8", font=("Segoe UI Semibold", 9), anchor="w")
-        self.lbl_lens_title.pack(fill="x")
-        self.lbl_lens_desc = tk.Label(info_box, text="", bg="#121620", fg="#cbd5e1", font=("Segoe UI", 8), anchor="w", wraplength=465, justify="left")
-        self.lbl_lens_desc.pack(fill="x", pady=(2, 0))
+        # Card editorial da lente ativa
+        info_card = ctk.CTkFrame(
+            tab,
+            fg_color=PALETTE["bg_recessed"],
+            border_color=PALETTE["border"],
+            border_width=1,
+            corner_radius=10,
+        )
+        info_card.pack(fill="x", pady=(0, 12))
 
-        self.lbl_bokeh_val = self._add_slider_row(tab_lens, "Desfoque Fundo:", self.var_lens_bokeh, 0, 100, self._on_bokeh_slider, "#38bdf8", bold=True)
-        self.lbl_dist_val = self._add_slider_row(tab_lens, "Perspectiva:", self.var_lens_dist, -24, 16, self._on_lens_dist_slider, "#a78bfa")
-        self.lbl_lens_zoom_val = self._add_slider_row(tab_lens, "Zoom da Lente:", self.var_zoom, 1.0, 4.0, self._on_frame_slider, "#60a5fa")
+        self.lbl_lens_title = ctk.CTkLabel(
+            info_card,
+            text="",
+            text_color=PALETTE["accent_cyan"],
+            font=ctk.CTkFont(family=FONT_UI, size=12, weight="bold"),
+            anchor="w",
+        )
+        self.lbl_lens_title.pack(fill="x", padx=12, pady=(9, 2))
 
-        gpu_hint = f"Aceleração GPU ativa ({GPU_NAME} OpenCL) — ~6 ms em Full HD." if GPU_AVAILABLE else "Modo CPU otimizado."
-        tk.Label(tab_lens, text=gpu_hint, bg="#1a1e29", fg="#34d399" if GPU_AVAILABLE else "#64748b", font=("Segoe UI", 8), anchor="w").pack(fill="x", pady=(2, 0))
+        self.lbl_lens_desc = ctk.CTkLabel(
+            info_card,
+            text="",
+            text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11),
+            anchor="w",
+            justify="left",
+            wraplength=360,
+        )
+        self.lbl_lens_desc.pack(fill="x", padx=12, pady=(0, 9))
 
-        # ==================== ABA 2: FSR / RTX ====================
-        gpu_banner = tk.Frame(tab_upscale, bg="#121620", padx=10, pady=7, highlightbackground="#22c55e" if IS_RTX else "#334155", highlightthickness=1)
-        gpu_banner.pack(fill="x", pady=(0, 8))
-        banner_txt = (
-            f"✔ NVIDIA {GPU_NAME} detectada — AMD FSR e RTX Super-Res disponíveis!"
+        # Sliders ópticos
+        self.lbl_bokeh_val = self._create_slider_row(
+            tab, "Desfoque de fundo (Bokeh)", self.var_lens_bokeh, 0, 100, self._on_bokeh_slider,
+            accent=PALETTE["accent_cyan"], default_val=0.0, bold=True, steps=100,
+        )
+        self.lbl_dist_val = self._create_slider_row(
+            tab, "Perspectiva óptica", self.var_lens_dist, -24, 16, self._on_lens_dist_slider,
+            accent=PALETTE["accent_violet"], default_val=0.0, steps=40,
+        )
+        self.lbl_lens_zoom_val = self._create_slider_row(
+            tab, "Zoom da lente", self.var_zoom, 1.0, 4.0, self._on_frame_slider,
+            accent="#60A5FA", default_val=1.0,
+        )
+
+        # Rodapé de aceleração GPU
+        gpu_pill = ctk.CTkFrame(
+            tab,
+            fg_color=PALETTE["live_green_bg"] if GPU_AVAILABLE else PALETTE["bg_recessed"],
+            border_color=PALETTE["live_green_border"] if GPU_AVAILABLE else PALETTE["border"],
+            border_width=1,
+            corner_radius=9,
+        )
+        gpu_pill.pack(fill="x", side="bottom", pady=(4, 0))
+        gpu_txt = (
+            f"●  Aceleração GPU OpenCL ativa ({GPU_NAME}) — ~6 ms em Full HD"
+            if GPU_AVAILABLE
+            else "●  Modo CPU otimizado em execução"
+        )
+        ctk.CTkLabel(
+            gpu_pill,
+            text=gpu_txt,
+            text_color=PALETTE["live_green"] if GPU_AVAILABLE else PALETTE["text_secondary"],
+            fg_color="transparent",
+            font=ctk.CTkFont(family=FONT_UI, size=11),
+            anchor="w",
+            height=20,
+        ).pack(fill="x", padx=11, pady=5)
+
+    # -----------------------------------------------------------------------
+    # ABA 2: FSR / RTX SUPER-RESOLUÇÃO
+    # -----------------------------------------------------------------------
+    def _build_tab_upscale(self):
+        tab = ctk.CTkFrame(self.panel_container, fg_color="transparent")
+        self._tab_frames["FSR / RTX"] = tab
+
+        # Banner de hardware detectado
+        hw_bg = PALETTE["live_green_bg"] if IS_RTX else (PALETTE["accent_cyan_dim"] if GPU_AVAILABLE else PALETTE["bg_recessed"])
+        hw_border = PALETTE["live_green_border"] if IS_RTX else (PALETTE["border_strong"] if GPU_AVAILABLE else PALETTE["border"])
+        hw_fg = PALETTE["live_green"] if IS_RTX else (PALETTE["accent_cyan"] if GPU_AVAILABLE else PALETTE["text_secondary"])
+        hw_txt = (
+            f"✔  NVIDIA {GPU_NAME} detectada — AMD FSR e RTX Super-Res prontos"
             if IS_RTX
             else (
-                f"✔ GPU {GPU_NAME} detectada — AMD FSR disponível! (RTX Super-Res requer placa NVIDIA RTX)"
+                f"✔  GPU {GPU_NAME} detectada — AMD FSR disponível (RTX requer NVIDIA RTX)"
                 if GPU_AVAILABLE
-                else "CPU detectada — AMD FSR disponível em software (RTX requer placa NVIDIA RTX)"
+                else "CPU detectada — AMD FSR em software (RTX requer NVIDIA RTX)"
             )
         )
-        tk.Label(gpu_banner, text=banner_txt, bg="#121620", fg="#4ade80" if IS_RTX else "#38bdf8", font=("Segoe UI Semibold", 8), anchor="w", wraplength=465, justify="left").pack(fill="x")
 
-        up_btn_row = tk.Frame(tab_upscale, bg="#1a1e29")
-        up_btn_row.pack(fill="x", pady=(0, 8))
+        hw_banner = ctk.CTkFrame(tab, fg_color=hw_bg, border_color=hw_border, border_width=1, corner_radius=10)
+        hw_banner.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(
+            hw_banner,
+            text=hw_txt,
+            text_color=hw_fg,
+            fg_color="transparent",
+            font=ctk.CTkFont(family=FONT_UI, size=11, weight="bold"),
+            anchor="w",
+            justify="left",
+            wraplength=362,
+        ).pack(fill="x", padx=11, pady=8)
 
-        for uid, short_lbl, _title, _desc in UPSCALE_ENGINES:
+        ctk.CTkLabel(
+            tab,
+            text="Motor de reconstrução",
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=13, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 8))
+
+        up_grid = ctk.CTkFrame(tab, fg_color="transparent")
+        up_grid.pack(fill="x", pady=(0, 12))
+        for col in range(3):
+            up_grid.grid_columnconfigure(col, weight=1, uniform="up_col")
+
+        for idx, (uid, short_lbl, _title, _desc) in enumerate(UPSCALE_ENGINES):
             disabled = uid == "rtx" and not IS_RTX
-            lbl_btn = short_lbl if not disabled else "RTX (Requer RTX)"
-            btn = tk.Button(
-                up_btn_row,
-                text=lbl_btn,
+            lbl = short_lbl if not disabled else "RTX\n(Requer RTX)"
+            btn = ctk.CTkButton(
+                up_grid,
+                text=lbl,
                 command=(lambda x=uid: self.select_upscale_engine(x)) if not disabled else None,
-                bg="#1e222d" if disabled else "#252b3b",
-                fg="#475569" if disabled else "#e2e8f0",
-                activebackground="#16a34a" if uid == "rtx" else "#dc2626" if uid == "fsr" else "#2563eb",
-                activeforeground="#ffffff",
-                relief="flat",
-                bd=0,
-                padx=8,
-                pady=8,
-                cursor="arrow" if disabled else "hand2",
+                height=44,
+                corner_radius=10,
+                fg_color=PALETTE["bg_recessed"] if disabled else PALETTE["bg_elevated"],
+                hover_color=PALETTE["bg_recessed"] if disabled else PALETTE["bg_hover"],
+                border_color=PALETTE["border"],
+                border_width=1,
+                text_color=PALETTE["text_muted"] if disabled else PALETTE["text_primary"],
                 state="disabled" if disabled else "normal",
-                font=("Segoe UI Semibold", 8),
+                font=ctk.CTkFont(family=FONT_UI, size=12, weight="bold"),
             )
-            btn.pack(side="left", fill="x", expand=True, padx=(0, 5))
-            self._upscale_buttons[uid] = btn
+            btn.grid(row=0, column=idx, sticky="ew", padx=(0, 0 if idx == 2 else 6))
+            self._upscale_cards[uid] = btn
 
-        up_info = tk.Frame(tab_upscale, bg="#121620", padx=10, pady=7, highlightbackground="#263044", highlightthickness=1)
-        up_info.pack(fill="x", pady=(0, 8))
-        self.lbl_up_title = tk.Label(up_info, text="", bg="#121620", fg="#38bdf8", font=("Segoe UI Semibold", 9), anchor="w")
-        self.lbl_up_title.pack(fill="x")
-        self.lbl_up_desc = tk.Label(up_info, text="", bg="#121620", fg="#cbd5e1", font=("Segoe UI", 8), anchor="w", wraplength=465, justify="left")
-        self.lbl_up_desc.pack(fill="x", pady=(2, 0))
+        # Info do modo selecionado
+        up_info = ctk.CTkFrame(
+            tab,
+            fg_color=PALETTE["bg_recessed"],
+            border_color=PALETTE["border"],
+            border_width=1,
+            corner_radius=10,
+        )
+        up_info.pack(fill="x", pady=(0, 14))
 
-        up_q_row = tk.Frame(tab_upscale, bg="#1a1e29")
-        up_q_row.pack(fill="x", pady=(0, 6))
-        tk.Label(up_q_row, text="Perfil:", bg="#1a1e29", fg="#cbd5e1", width=14, anchor="w").pack(side="left")
+        self.lbl_up_title = ctk.CTkLabel(
+            up_info,
+            text="",
+            text_color=PALETTE["accent_cyan"],
+            font=ctk.CTkFont(family=FONT_UI, size=12, weight="bold"),
+            anchor="w",
+            wraplength=360,
+            justify="left",
+        )
+        self.lbl_up_title.pack(fill="x", padx=12, pady=(9, 2))
+
+        self.lbl_up_desc = ctk.CTkLabel(
+            up_info,
+            text="",
+            text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11),
+            anchor="w",
+            wraplength=360,
+            justify="left",
+        )
+        self.lbl_up_desc.pack(fill="x", padx=12, pady=(0, 9))
+
+        # Perfil de qualidade / performance
+        ctk.CTkLabel(
+            tab,
+            text="Perfil de captura",
+            text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=12),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 5))
+
         if self.var_up_quality.get() not in UPSCALE_QUALITY_MODES:
             self.var_up_quality.set(UPSCALE_QUALITY_MODES[0])
-        self.cmb_up_quality = ttk.Combobox(up_q_row, textvariable=self.var_up_quality, values=UPSCALE_QUALITY_MODES, state="readonly", width=36)
-        self.cmb_up_quality.pack(side="left", fill="x", expand=True)
-        self.cmb_up_quality.bind("<<ComboboxSelected>>", lambda _e: self._on_upscale_quality_changed())
 
-        self.lbl_up_sharp = self._add_slider_row(tab_upscale, "Reconstrução:", self.var_up_sharp, 0, 100, self._on_upscale_slider, "#4ade80", bold=True)
+        self.cmb_up_quality = self._create_option_menu(
+            tab,
+            self.var_up_quality,
+            UPSCALE_QUALITY_MODES,
+            command=lambda _v: self._on_upscale_quality_changed(),
+            width=380,
+        )
+        self.cmb_up_quality.pack(fill="x", pady=(0, 14))
 
-        tk.Label(
-            tab_upscale,
-            text="Base limpa v1.2 (sem interpolação borrada). FSR/RTX aplicam reconstrução RCAS zero-halo direto na GPU.",
-            bg="#1a1e29",
-            fg="#64748b",
-            font=("Segoe UI", 8),
-            wraplength=475,
+        # Slider de intensidade RCAS
+        self.lbl_up_sharp = self._create_slider_row(
+            tab, "Intensidade da reconstrução (RCAS)", self.var_up_sharp, 0, 100, self._on_upscale_slider,
+            accent=PALETTE["live_green"], default_val=60.0, bold=True, steps=100,
+        )
+
+        ctk.CTkLabel(
+            tab,
+            text="Pipeline limpo sem interpolação borrada. FSR e RTX aplicam reconstrução RCAS zero-halo diretamente na GPU.",
+            text_color=PALETTE["text_muted"],
+            font=ctk.CTkFont(family=FONT_UI, size=11),
+            anchor="w",
             justify="left",
-        ).pack(anchor="w", pady=(2, 0))
+            wraplength=375,
+        ).pack(fill="x", side="bottom", pady=(6, 0))
 
-        # ==================== ABA 3: FORMATO & ZOOM ====================
-        row_cam = tk.Frame(tab_frame, bg="#1a1e29")
-        row_cam.pack(fill="x", pady=(0, 6))
-        tk.Label(row_cam, text="Câmera:", bg="#1a1e29", fg="#cbd5e1", width=9, anchor="w").pack(side="left")
-        self.cmb_camera = ttk.Combobox(row_cam, textvariable=self.var_camera, state="readonly", width=34)
+    # -----------------------------------------------------------------------
+    # ABA 3: FORMATO, CÂMERA & ENQUADRAMENTO
+    # -----------------------------------------------------------------------
+    def _build_tab_formato(self):
+        tab = ctk.CTkFrame(self.panel_container, fg_color="transparent")
+        self._tab_frames["Formato"] = tab
+
+        # Câmera de entrada
+        ctk.CTkLabel(
+            tab,
+            text="Dispositivo de entrada",
+            text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 3))
+
+        cam_row = ctk.CTkFrame(tab, fg_color="transparent")
+        cam_row.pack(fill="x", pady=(0, 7))
+        self.cmb_camera = self._create_option_menu(
+            cam_row,
+            self.var_camera,
+            ["Detectando câmeras..."],
+            command=lambda _v: self._on_device_setting_changed(),
+            width=336,
+        )
+        self.cmb_camera.configure(height=30)
         self.cmb_camera.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self.cmb_camera.bind("<<ComboboxSelected>>", lambda _e: self._on_device_setting_changed())
-        self._make_btn(row_cam, "↻", self._refresh_cameras_and_reconnect, width=3, pady=3).pack(side="left")
 
-        row_qual = tk.Frame(tab_frame, bg="#1a1e29")
-        row_qual.pack(fill="x", pady=(0, 6))
-        tk.Label(row_qual, text="Qualidade:", bg="#1a1e29", fg="#cbd5e1", width=9, anchor="w").pack(side="left")
+        ctk.CTkButton(
+            cam_row,
+            text="↻",
+            command=self._refresh_cameras_and_reconnect,
+            width=34,
+            height=30,
+            corner_radius=8,
+            fg_color=PALETTE["bg_elevated"],
+            hover_color=PALETTE["bg_hover"],
+            border_color=PALETTE["border_strong"],
+            border_width=1,
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=14, weight="bold"),
+        ).pack(side="right")
+
+        # Resolução & FPS lado a lado
+        qual_grid = ctk.CTkFrame(tab, fg_color="transparent")
+        qual_grid.pack(fill="x", pady=(0, 7))
+        qual_grid.grid_columnconfigure(0, weight=7)
+        qual_grid.grid_columnconfigure(1, weight=3)
+
+        ctk.CTkLabel(
+            qual_grid, text="Resolução de saída", text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11), anchor="w",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 2))
+        ctk.CTkLabel(
+            qual_grid, text="Taxa (FPS)", text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11), anchor="w",
+        ).grid(row=0, column=1, sticky="w", padx=(8, 0), pady=(0, 2))
 
         res_labels = [r[0] for r in RESOLUTIONS]
         current_res_label = res_labels[0]
@@ -1543,147 +2131,403 @@ class ProCamApp:
                 break
         self.var_res.set(current_res_label)
 
-        self.cmb_res = ttk.Combobox(row_qual, textvariable=self.var_res, values=res_labels, state="readonly", width=27)
-        self.cmb_res.pack(side="left", padx=(0, 6))
-        self.cmb_res.bind("<<ComboboxSelected>>", lambda _e: self._on_device_setting_changed())
+        self.cmb_res = self._create_option_menu(
+            qual_grid, self.var_res, res_labels,
+            command=lambda _v: self._on_device_setting_changed(), width=250,
+        )
+        self.cmb_res.configure(height=30)
+        self.cmb_res.grid(row=1, column=0, sticky="ew")
 
-        self.cmb_fps = ttk.Combobox(row_qual, textvariable=self.var_fps, values=[f"{f} FPS" for f in FPS_OPTIONS], state="readonly", width=9)
-        self.cmb_fps.pack(side="left")
-        self.cmb_fps.bind("<<ComboboxSelected>>", lambda _e: self._on_device_setting_changed())
+        self.cmb_fps = self._create_option_menu(
+            qual_grid, self.var_fps, [f"{f} FPS" for f in FPS_OPTIONS],
+            command=lambda _v: self._on_device_setting_changed(), width=110,
+        )
+        self.cmb_fps.configure(height=30)
+        self.cmb_fps.grid(row=1, column=1, sticky="ew", padx=(8, 0))
 
-        row_fmt = tk.Frame(tab_frame, bg="#1a1e29")
-        row_fmt.pack(fill="x", pady=(0, 8))
-        tk.Label(row_fmt, text="Formato:", bg="#1a1e29", fg="#f8fafc", font=("Segoe UI Semibold", 9), width=9, anchor="w").pack(side="left")
+        # Formato & Fundo lado a lado
+        fmt_grid = ctk.CTkFrame(tab, fg_color="transparent")
+        fmt_grid.pack(fill="x", pady=(0, 8))
+        fmt_grid.grid_columnconfigure(0, weight=6)
+        fmt_grid.grid_columnconfigure(1, weight=4)
+
+        ctk.CTkLabel(
+            fmt_grid, text="Formato do quadro", text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11), anchor="w",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 2))
+        ctk.CTkLabel(
+            fmt_grid, text="Fundo da moldura", text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11), anchor="w",
+        ).grid(row=0, column=1, sticky="w", padx=(8, 0), pady=(0, 2))
+
         fmt_labels = [f[0] for f in FRAME_FORMATS]
         if self.var_format.get() not in fmt_labels:
             self.var_format.set(fmt_labels[0])
-        self.cmb_format = ttk.Combobox(row_fmt, textvariable=self.var_format, values=fmt_labels, state="readonly", width=22)
-        self.cmb_format.pack(side="left", padx=(0, 6))
-        self.cmb_format.bind("<<ComboboxSelected>>", lambda _e: self._on_format_change())
 
-        tk.Label(row_fmt, text="Fundo:", bg="#1a1e29", fg="#cbd5e1").pack(side="left", padx=(2, 4))
-        self.cmb_bg = ttk.Combobox(row_fmt, textvariable=self.var_bg_style, values=BG_STYLES, state="readonly", width=13)
-        self.cmb_bg.pack(side="left")
-        self.cmb_bg.bind("<<ComboboxSelected>>", lambda _e: self._on_format_change())
+        self.cmb_format = self._create_option_menu(
+            fmt_grid, self.var_format, fmt_labels,
+            command=lambda _v: self._on_format_change(), width=220,
+        )
+        self.cmb_format.configure(height=30)
+        self.cmb_format.grid(row=1, column=0, sticky="ew")
 
-        self.lbl_zoom_val = self._add_slider_row(tab_frame, "Zoom:", self.var_zoom, 1.0, 4.0, self._on_frame_slider, "#60a5fa", bold=True)
-        self.lbl_x_val = self._add_slider_row(tab_frame, "Horizontal (X):", self.var_pan_x, -1.0, 1.0, self._on_frame_slider)
-        self.lbl_y_val = self._add_slider_row(tab_frame, "Vertical (Y):", self.var_pan_y, -1.0, 1.0, self._on_frame_slider)
+        self.cmb_bg = self._create_option_menu(
+            fmt_grid, self.var_bg_style, BG_STYLES,
+            command=lambda _v: self._on_format_change(), width=140,
+        )
+        self.cmb_bg.configure(height=30)
+        self.cmb_bg.grid(row=1, column=1, sticky="ew", padx=(8, 0))
 
-        opt_row1 = tk.Frame(tab_frame, bg="#1a1e29")
-        opt_row1.pack(fill="x", pady=(2, 0))
-        ttk.Checkbutton(opt_row1, text="Espelhar", variable=self.var_mirror, command=self._on_option_change).pack(side="left", padx=(0, 10))
-        ttk.Checkbutton(opt_row1, text="Cantos arredondados", variable=self.var_rounded, command=self._on_format_change).pack(side="left", padx=(0, 10))
-        ttk.Checkbutton(opt_row1, text="Preview", variable=self.var_preview, command=self._on_option_change).pack(side="left", padx=(0, 10))
+        # Sliders de Enquadramento
+        self.lbl_zoom_val = self._create_slider_row(
+            tab, "Zoom digital", self.var_zoom, 1.0, 4.0, self._on_frame_slider,
+            accent="#60A5FA", default_val=1.0, bold=True, pady_bottom=6,
+        )
+        self.lbl_x_val = self._create_slider_row(
+            tab, "Deslocamento Horizontal (X)", self.var_pan_x, -1.0, 1.0, self._on_frame_slider,
+            accent=PALETTE["text_secondary"], default_val=0.0, pady_bottom=6,
+        )
+        self.lbl_y_val = self._create_slider_row(
+            tab, "Deslocamento Vertical (Y)", self.var_pan_y, -1.0, 1.0, self._on_frame_slider,
+            accent=PALETTE["text_secondary"], default_val=0.0, pady_bottom=6,
+        )
+
+        # Switches em painel recolhido 2x2
+        sw_card = ctk.CTkFrame(
+            tab,
+            fg_color=PALETTE["bg_recessed"],
+            border_color=PALETTE["border"],
+            border_width=1,
+            corner_radius=10,
+        )
+        sw_card.pack(fill="x", side="bottom", pady=(2, 0))
+        sw_card.grid_columnconfigure(0, weight=1)
+        sw_card.grid_columnconfigure(1, weight=1)
+
+        sw_style = dict(
+            switch_width=34,
+            switch_height=18,
+            progress_color=PALETTE["accent_blue"],
+            fg_color="#283044",
+            button_color="#F2F4F8",
+            button_hover_color="#FFFFFF",
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11),
+        )
+
+        ctk.CTkSwitch(
+            sw_card, text="Espelhar imagem", variable=self.var_mirror,
+            command=self._on_option_change, **sw_style,
+        ).grid(row=0, column=0, sticky="w", padx=12, pady=(8, 4))
+
+        ctk.CTkSwitch(
+            sw_card, text="Cantos arredondados", variable=self.var_rounded,
+            command=self._on_format_change, **sw_style,
+        ).grid(row=0, column=1, sticky="w", padx=8, pady=(8, 4))
+
+        ctk.CTkSwitch(
+            sw_card, text="Exibir preview", variable=self.var_preview,
+            command=self._on_option_change, **sw_style,
+        ).grid(row=1, column=0, sticky="w", padx=12, pady=(2, 8))
+
         if GPU_AVAILABLE:
-            ttk.Checkbutton(opt_row1, text=f"GPU ({GPU_NAME})", variable=self.var_use_gpu, command=self._on_option_change).pack(side="left")
+            ctk.CTkSwitch(
+                sw_card, text=f"GPU ({GPU_NAME[:14]})", variable=self.var_use_gpu,
+                command=self._on_option_change, **sw_style,
+            ).grid(row=1, column=1, sticky="w", padx=8, pady=(2, 8))
 
-        # ==================== ABA 4: CORES & TONS ====================
-        preset_c_row = tk.Frame(tab_color, bg="#1a1e29")
-        preset_c_row.pack(fill="x", pady=(0, 10))
-        tk.Label(preset_c_row, text="Presets:", bg="#1a1e29", fg="#f8fafc", font=("Segoe UI Semibold", 9)).pack(side="left", padx=(0, 8))
-        for pname in COLOR_PRESETS:
-            tk.Button(
-                preset_c_row,
+    # -----------------------------------------------------------------------
+    # ABA 4: CORES & TONS
+    # -----------------------------------------------------------------------
+    def _build_tab_cores(self):
+        tab = ctk.CTkFrame(self.panel_container, fg_color="transparent")
+        self._tab_frames["Cores"] = tab
+
+        hdr = ctk.CTkFrame(tab, fg_color="transparent")
+        hdr.pack(fill="x", pady=(0, 8))
+        ctk.CTkLabel(
+            hdr,
+            text="Perfis de cor (LUT 1D)",
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=13, weight="bold"),
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            hdr,
+            text="↺ Resetar cores",
+            command=self.reset_colors,
+            width=104,
+            height=26,
+            corner_radius=7,
+            fg_color=PALETTE["bg_elevated"],
+            hover_color=PALETTE["bg_hover"],
+            border_color=PALETTE["border_strong"],
+            border_width=1,
+            text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11, weight="bold"),
+        ).pack(side="right")
+
+        # Presets 3x2
+        preset_grid = ctk.CTkFrame(tab, fg_color="transparent")
+        preset_grid.pack(fill="x", pady=(0, 12))
+        for col in range(3):
+            preset_grid.grid_columnconfigure(col, weight=1, uniform="col_p")
+
+        for idx, pname in enumerate(COLOR_PRESETS.keys()):
+            r, c = divmod(idx, 3)
+            btn = ctk.CTkButton(
+                preset_grid,
                 text=pname,
                 command=lambda p=pname: self._apply_color_preset(p),
-                bg="#252b3b",
-                fg="#e2e8f0",
-                activebackground="#3b82f6",
-                activeforeground="#ffffff",
-                relief="flat",
-                bd=0,
-                padx=7,
-                pady=3,
-                cursor="hand2",
-                font=("Segoe UI", 8),
-            ).pack(side="left", padx=(0, 4))
+                height=32,
+                corner_radius=8,
+                fg_color=PALETTE["bg_elevated"],
+                hover_color=PALETTE["bg_hover"],
+                border_color=PALETTE["border"],
+                border_width=1,
+                text_color=PALETTE["text_primary"],
+                font=ctk.CTkFont(family=FONT_UI, size=11, weight="bold"),
+            )
+            btn.grid(row=r, column=c, sticky="ew", padx=(0, 0 if c == 2 else 6), pady=(0, 0 if r == 1 else 6))
+            self._color_preset_btns[pname] = btn
 
-        self.lbl_bright = self._add_slider_row(tab_color, "Brilho:", self.var_brightness, -50, 50, self._on_color_slider)
-        self.lbl_contrast = self._add_slider_row(tab_color, "Contraste:", self.var_contrast, -50, 50, self._on_color_slider)
-        self.lbl_gamma = self._add_slider_row(tab_color, "Sombras/Gama:", self.var_gamma, -50, 50, self._on_color_slider)
-        self.lbl_temp = self._add_slider_row(tab_color, "Temperatura:", self.var_temp, -50, 50, self._on_color_slider, "#fbbf24")
-        self.lbl_sat = self._add_slider_row(tab_color, "Saturação:", self.var_sat, -50, 80, self._on_color_slider, "#34d399")
-
-        color_footer = tk.Frame(tab_color, bg="#1a1e29")
-        color_footer.pack(fill="x", pady=(6, 0))
-        tk.Label(color_footer, text="Tabela LUT 1D processada na GPU (~0,9 ms em Full HD).", bg="#1a1e29", fg="#64748b", font=("Segoe UI", 8)).pack(side="left")
-        self._make_btn(color_footer, "↺ Resetar Cores", self.reset_colors, pady=4).pack(side="right")
-
-        # ==================== ABA 5: LIMPEZA ====================
-        self.lbl_denoise = self._add_slider_row(tab_clean, "Anti-Granulado:", self.var_denoise, 0, 100, self._on_clean_slider, "#38bdf8", bold=True)
-        tk.Label(
-            tab_clean,
-            text="Limpa pontinhos coloridos (chroma) e granulado de pouca luz com filtro temporal adaptativo (sem fantasma).",
-            bg="#1a1e29",
-            fg="#94a3b8",
-            font=("Segoe UI", 8),
-            wraplength=470,
-            justify="left",
-        ).pack(anchor="w", pady=(0, 12))
-
-        self.lbl_sharpen = self._add_slider_row(tab_clean, "Nitidez:", self.var_sharpen, 0, 100, self._on_clean_slider, "#a78bfa", bold=True)
-        tk.Label(
-            tab_clean,
-            text="Realça detalhes apenas na luminância (Y), mantendo a pele limpa e sem ampliar granulado.",
-            bg="#1a1e29",
-            fg="#94a3b8",
-            font=("Segoe UI", 8),
-            wraplength=470,
-            justify="left",
-        ).pack(anchor="w", pady=(0, 12))
-
-        clean_presets = tk.Frame(tab_clean, bg="#1a1e29")
-        clean_presets.pack(fill="x", pady=(4, 0))
-        tk.Label(clean_presets, text="Perfis rápidos:", bg="#1a1e29", fg="#cbd5e1", font=("Segoe UI", 8)).pack(side="left", padx=(0, 8))
-        for title, d_val, s_val in [("Desligado", 0, 0), ("Leve (Dia)", 25, 25), ("Pouca Luz", 55, 30), ("Máx. Limpeza", 80, 20)]:
-            tk.Button(
-                clean_presets,
-                text=title,
-                command=lambda dv=d_val, sv=s_val: self._apply_clean_preset(dv, sv),
-                bg="#252b3b",
-                fg="#e2e8f0",
-                activebackground="#3b82f6",
-                activeforeground="#ffffff",
-                relief="flat",
-                bd=0,
-                padx=8,
-                pady=3,
-                cursor="hand2",
-                font=("Segoe UI", 8),
-            ).pack(side="left", padx=(0, 5))
-
-        # ==================== RODAPÉ FIXO ====================
-        btn_row = tk.Frame(outer, bg="#111319")
-        btn_row.pack(fill="x", pady=(0, 6))
-
-        self._make_btn(btn_row, "⚙ Propriedades da Câmera (Windows)", self.open_camera_properties, bg="#2563eb", hover="#1d4ed8").pack(side="left", fill="x", expand=True, padx=(0, 6))
-        self._make_btn(btn_row, "↺ Padrão", self.reset_zoom).pack(side="left", padx=(0, 6))
-        self._make_btn(btn_row, "⬇ Bandeja", self.hide_to_tray, bg="#0f766e", hover="#0d9488").pack(side="left")
-
-        footer = tk.Frame(outer, bg="#111319")
-        footer.pack(fill="x")
-
-        self.btn_toggle = self._make_btn(footer, "■ Parar", self.toggle_camera, bg="#334155", hover="#475569", width=9)
-        self.btn_toggle.pack(side="right", padx=(8, 0))
-
-        self.lbl_status = tk.Label(
-            footer,
-            text="Selecione 'OBS Virtual Camera' no Discord, Meet, Zoom ou Navegador.",
-            bg="#111319",
-            fg="#94a3b8",
-            font=("Segoe UI", 8),
-            anchor="w",
-            wraplength=420,
-            justify="left",
+        # Sliders de cor
+        self.lbl_bright = self._create_slider_row(
+            tab, "Brilho", self.var_brightness, -50, 50, self._on_color_slider,
+            accent="#E2E8F0", default_val=0.0, steps=100,
         )
-        self.lbl_status.pack(side="left", fill="x", expand=True)
+        self.lbl_contrast = self._create_slider_row(
+            tab, "Contraste", self.var_contrast, -50, 50, self._on_color_slider,
+            accent="#94A3B8", default_val=0.0, steps=100,
+        )
+        self.lbl_gamma = self._create_slider_row(
+            tab, "Sombras / Gama", self.var_gamma, -50, 50, self._on_color_slider,
+            accent=PALETTE["accent_cyan"], default_val=0.0, steps=100,
+        )
+        self.lbl_temp = self._create_slider_row(
+            tab, "Temperatura", self.var_temp, -50, 50, self._on_color_slider,
+            accent=PALETTE["warn_amber"], default_val=0.0, steps=100,
+        )
+        self.lbl_sat = self._create_slider_row(
+            tab, "Saturação", self.var_sat, -50, 80, self._on_color_slider,
+            accent=PALETTE["live_green"], default_val=0.0, steps=130,
+        )
 
-        self._refresh_lens_ui()
-        self._refresh_upscale_ui()
-        self._update_all_labels()
+        ctk.CTkLabel(
+            tab,
+            text="Tabela LUT 1D processada na GPU (~0,9 ms em Full HD).",
+            text_color=PALETTE["text_muted"],
+            font=ctk.CTkFont(family=FONT_UI, size=11),
+            anchor="w",
+        ).pack(fill="x", side="bottom", pady=(2, 0))
 
-    # --- FSR / RTX ---
+    # -----------------------------------------------------------------------
+    # ABA 5: LIMPEZA & NITIDEZ
+    # -----------------------------------------------------------------------
+    def _build_tab_limpeza(self):
+        tab = ctk.CTkFrame(self.panel_container, fg_color="transparent")
+        self._tab_frames["Limpeza"] = tab
+
+        ctk.CTkLabel(
+            tab,
+            text="Tratamento de imagem",
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=13, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 10))
+
+        # Card Denoise
+        denoise_card = ctk.CTkFrame(
+            tab,
+            fg_color=PALETTE["bg_recessed"],
+            border_color=PALETTE["border"],
+            border_width=1,
+            corner_radius=10,
+        )
+        denoise_card.pack(fill="x", pady=(0, 10))
+        dn_inner = ctk.CTkFrame(denoise_card, fg_color="transparent")
+        dn_inner.pack(fill="x", padx=12, pady=10)
+
+        self.lbl_denoise = self._create_slider_row(
+            dn_inner, "Anti-granulado (Denoise)", self.var_denoise, 0, 100, self._on_clean_slider,
+            accent=PALETTE["accent_cyan"], default_val=0.0, bold=True, steps=100,
+        )
+        ctk.CTkLabel(
+            dn_inner,
+            text="Remove ruído cromático e granulado em ambientes escuros com filtro temporal adaptativo (zero rastro).",
+            text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11),
+            anchor="w",
+            justify="left",
+            wraplength=355,
+        ).pack(fill="x")
+
+        # Card Sharpen
+        sharp_card = ctk.CTkFrame(
+            tab,
+            fg_color=PALETTE["bg_recessed"],
+            border_color=PALETTE["border"],
+            border_width=1,
+            corner_radius=10,
+        )
+        sharp_card.pack(fill="x", pady=(0, 14))
+        sh_inner = ctk.CTkFrame(sharp_card, fg_color="transparent")
+        sh_inner.pack(fill="x", padx=12, pady=10)
+
+        self.lbl_sharpen = self._create_slider_row(
+            sh_inner, "Nitidez (Luminância Y)", self.var_sharpen, 0, 100, self._on_clean_slider,
+            accent=PALETTE["accent_violet"], default_val=0.0, bold=True, steps=100,
+        )
+        ctk.CTkLabel(
+            sh_inner,
+            text="Realça contornos apenas no canal de luminância (Y), preservando tons de pele limpos.",
+            text_color=PALETTE["text_secondary"],
+            font=ctk.CTkFont(family=FONT_UI, size=11),
+            anchor="w",
+            justify="left",
+            wraplength=355,
+        ).pack(fill="x")
+
+        # Perfis rápidos 2x2
+        ctk.CTkLabel(
+            tab,
+            text="Perfis rápidos",
+            text_color=PALETTE["text_primary"],
+            font=ctk.CTkFont(family=FONT_UI, size=12, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 8))
+
+        clean_grid = ctk.CTkFrame(tab, fg_color="transparent")
+        clean_grid.pack(fill="x")
+        clean_grid.grid_columnconfigure(0, weight=1, uniform="cl_col")
+        clean_grid.grid_columnconfigure(1, weight=1, uniform="cl_col")
+
+        for idx, (title, sub, d_val, s_val) in enumerate(CLEAN_PRESETS):
+            r, c = divmod(idx, 2)
+            btn = ctk.CTkButton(
+                clean_grid,
+                text=f"{title}\n{sub}",
+                command=lambda dv=d_val, sv=s_val: self._apply_clean_preset(dv, sv),
+                height=44,
+                corner_radius=9,
+                fg_color=PALETTE["bg_elevated"],
+                hover_color=PALETTE["bg_hover"],
+                border_color=PALETTE["border"],
+                border_width=1,
+                text_color=PALETTE["text_primary"],
+                font=ctk.CTkFont(family=FONT_UI, size=11, weight="bold"),
+            )
+            btn.grid(row=r, column=c, sticky="ew", padx=(0, 0 if c == 1 else 6), pady=(0, 0 if r == 1 else 6))
+            self._clean_preset_btns.append((btn, d_val, s_val))
+
+    # -----------------------------------------------------------------------
+    # Renderização do Viewfinder 16:9 (Cantos Arredondados + Retículas Ópticas)
+    # -----------------------------------------------------------------------
+    def _draw_stage_placeholder(self, title: str, subtitle: str = "", accent: str = PALETTE["accent_cyan"], badge_text: str = ""):
+        self._canvas_img_id = None
+        c = self.preview_canvas
+        c.delete("all")
+
+        # Fundo arredondado via imagem composta limpa (zero serrilhado)
+        bg_pil = Image.new("RGB", (STAGE_W, STAGE_H), (7, 9, 14))
+        draw = ImageDraw.Draw(bg_pil)
+
+        # Sutil vinheta/grade óptica de estúdio
+        # Retículas nos 4 cantos do visor (estilo monitor de câmera profissional)
+        m = 24
+        arm = 18
+        reticle_color = (38, 48, 68)
+        # Superior esquerdo
+        draw.line([(m, m), (m + arm, m)], fill=reticle_color, width=2)
+        draw.line([(m, m), (m, m + arm)], fill=reticle_color, width=2)
+        # Superior direito
+        draw.line([(STAGE_W - m - arm, m), (STAGE_W - m, m)], fill=reticle_color, width=2)
+        draw.line([(STAGE_W - m, m), (STAGE_W - m, m + arm)], fill=reticle_color, width=2)
+        # Inferior esquerdo
+        draw.line([(m, STAGE_H - m), (m + arm, STAGE_H - m)], fill=reticle_color, width=2)
+        draw.line([(m, STAGE_H - m - arm), (m, STAGE_H - m)], fill=reticle_color, width=2)
+        # Inferior direito
+        draw.line([(STAGE_W - m - arm, STAGE_H - m), (STAGE_W - m, STAGE_H - m)], fill=reticle_color, width=2)
+        draw.line([(STAGE_W - m, STAGE_H - m - arm), (STAGE_W - m, STAGE_H - m)], fill=reticle_color, width=2)
+
+        # Cruz central muito discreta
+        cx, cy = STAGE_W // 2, STAGE_H // 2
+        cross_col = (24, 30, 44)
+        draw.line([(cx - 12, cy), (cx - 4, cy)], fill=cross_col, width=1)
+        draw.line([(cx + 4, cy), (cx + 12, cy)], fill=cross_col, width=1)
+        draw.line([(cx, cy - 12), (cx, cy - 4)], fill=cross_col, width=1)
+        draw.line([(cx, cy + 4), (cx, cy + 12)], fill=cross_col, width=1)
+
+        # Anel de lente decorativo muito sutil ao fundo
+        ring_r = 92
+        draw.ellipse(
+            [cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r],
+            outline=(18, 23, 35),
+            width=1,
+        )
+
+        # Borda arredondada sutil do visor
+        composed = self._stage_bg_img.copy()
+        composed.paste(bg_pil, (0, 0), self._stage_mask)
+        cdraw = ImageDraw.Draw(composed)
+        cdraw.rounded_rectangle(
+            [0, 0, STAGE_W - 1, STAGE_H - 1],
+            radius=STAGE_RADIUS,
+            outline=(30, 35, 49),
+            width=1,
+        )
+
+        self._photo_ref = ImageTk.PhotoImage(image=composed)
+        c.create_image(0, 0, anchor="nw", image=self._photo_ref)
+
+        # Badge opcional no topo interno do visor
+        if badge_text:
+            c.create_text(
+                cx,
+                cy - 44,
+                text=badge_text,
+                fill=accent,
+                font=(FONT_MONO, 9, "bold"),
+                justify="center",
+            )
+
+        c.create_text(
+            cx,
+            cy - (12 if subtitle else 0),
+            text=title,
+            fill=PALETTE["text_primary"],
+            font=(FONT_UI, 13, "bold"),
+            width=STAGE_W - 80,
+            justify="center",
+        )
+
+        if subtitle:
+            c.create_text(
+                cx,
+                cy + 26,
+                text=subtitle,
+                fill=PALETTE["text_secondary"],
+                font=(FONT_UI, 10),
+                width=STAGE_W - 96,
+                justify="center",
+            )
+
+    def _render_live_frame_to_stage(self, frame_rgb) -> None:
+        img = Image.fromarray(frame_rgb)
+        if img.size != (STAGE_W, STAGE_H):
+            img = img.resize((STAGE_W, STAGE_H), Image.Resampling.BILINEAR)
+        composed = self._stage_bg_img.copy()
+        composed.paste(img, (0, 0), self._stage_mask)
+        self._photo_ref = ImageTk.PhotoImage(image=composed)
+        if self._canvas_img_id is None:
+            self.preview_canvas.delete("all")
+            self._canvas_img_id = self.preview_canvas.create_image(0, 0, anchor="nw", image=self._photo_ref)
+        else:
+            self.preview_canvas.itemconfig(self._canvas_img_id, image=self._photo_ref)
+
+    # -----------------------------------------------------------------------
+    # Lógica de FSR / RTX
+    # -----------------------------------------------------------------------
     def select_upscale_engine(self, uid: str):
         if uid == "rtx" and not IS_RTX:
             return
@@ -1704,16 +2548,28 @@ class ProCamApp:
         if active not in UPSCALE_BY_ID or (active == "rtx" and not IS_RTX):
             active = "off"
             self.var_up_engine.set(active)
-        for uid, btn in self._upscale_buttons.items():
+
+        for uid, btn in self._upscale_cards.items():
             if uid == "rtx" and not IS_RTX:
                 continue
             if uid == active:
-                bg = "#16a34a" if uid == "rtx" else ("#dc2626" if uid == "fsr" else "#2563eb")
-                btn.configure(bg=bg, fg="#ffffff")
+                if uid == "rtx":
+                    btn.configure(fg_color="#123120", hover_color="#173D28", border_color=PALETTE["live_green"], text_color="#FFFFFF")
+                elif uid == "fsr":
+                    btn.configure(fg_color="#35141E", hover_color="#431926", border_color=PALETTE["fsr_red"], text_color="#FFFFFF")
+                else:
+                    btn.configure(fg_color="#132544", hover_color="#1A325C", border_color=PALETTE["accent_cyan"], text_color="#FFFFFF")
             else:
-                btn.configure(bg="#252b3b", fg="#cbd5e1")
+                btn.configure(
+                    fg_color=PALETTE["bg_elevated"],
+                    hover_color=PALETTE["bg_hover"],
+                    border_color=PALETTE["border"],
+                    text_color=PALETTE["text_secondary"],
+                )
+
         item = UPSCALE_BY_ID[active]
-        self.lbl_up_title.configure(text=item[2], fg="#4ade80" if active == "rtx" else ("#f87171" if active == "fsr" else "#38bdf8"))
+        title_col = PALETTE["live_green"] if active == "rtx" else (PALETTE["fsr_red"] if active == "fsr" else PALETTE["accent_cyan"])
+        self.lbl_up_title.configure(text=item[2], text_color=title_col)
         self.lbl_up_desc.configure(text=item[3])
 
     def _on_upscale_quality_changed(self):
@@ -1730,9 +2586,12 @@ class ProCamApp:
     def _update_live_badge(self):
         up = self.var_up_engine.get()
         tag = " • RTX" if (up == "rtx" and IS_RTX) else (" • FSR" if up == "fsr" else "")
-        self.lbl_badge.configure(text=f"● AO VIVO • {self.engine.active_accel}{tag}", fg="#4ade80", bg="#143322")
+        self.badge_frame.configure(fg_color=PALETTE["live_green_bg"], border_color=PALETTE["live_green_border"])
+        self.lbl_badge.configure(text=f"●  AO VIVO  •  {self.engine.active_accel}{tag}", text_color=PALETTE["live_green"])
 
-    # --- Lentes (mm) ---
+    # -----------------------------------------------------------------------
+    # Lógica de Lentes (mm)
+    # -----------------------------------------------------------------------
     def select_lens(self, lens_id: str):
         profile = LENS_BY_ID.get(lens_id)
         if not profile:
@@ -1757,11 +2616,21 @@ class ProCamApp:
         if active_id not in LENS_BY_ID:
             active_id = "padrao"
             self.var_lens_id.set(active_id)
-        for lid, btn in self._lens_buttons.items():
+        for lid, btn in self._lens_cards.items():
             if lid == active_id:
-                btn.configure(bg="#2563eb", fg="#ffffff")
+                btn.configure(
+                    fg_color=PALETTE["accent_cyan_dim"],
+                    hover_color="#15354E",
+                    border_color=PALETTE["accent_cyan"],
+                    text_color="#FFFFFF",
+                )
             else:
-                btn.configure(bg="#252b3b", fg="#cbd5e1")
+                btn.configure(
+                    fg_color=PALETTE["bg_elevated"],
+                    hover_color=PALETTE["bg_hover"],
+                    border_color=PALETTE["border"],
+                    text_color=PALETTE["text_secondary"],
+                )
         profile = LENS_BY_ID[active_id]
         self.lbl_lens_title.configure(text=profile[2])
         self.lbl_lens_desc.configure(text=profile[3])
@@ -1778,10 +2647,16 @@ class ProCamApp:
         self._update_all_labels()
         self._schedule_save()
 
+    # -----------------------------------------------------------------------
+    # Câmeras, Resolução e Sincronização da Engine
+    # -----------------------------------------------------------------------
     def _populate_cameras(self):
-        self.cameras = list_input_cameras()
+        if self.demo_mode:
+            self.cameras = [{"name": "FHD Camera", "api": 0, "index": 0, "dshow_index": 0, "api_label": "MSMF"}]
+        else:
+            self.cameras = list_input_cameras()
         names = [d["name"] for d in self.cameras]
-        self.cmb_camera["values"] = names
+        self.cmb_camera.configure(values=names)
 
         target_name = self.cfg.get("camera_name", "")
         if target_name in names:
@@ -1842,11 +2717,15 @@ class ProCamApp:
         )
 
     def _schedule_save(self):
+        if self.demo_mode:
+            return
         if self._save_after_id is not None:
             self.root.after_cancel(self._save_after_id)
         self._save_after_id = self.root.after(400, self._commit_save)
 
     def _commit_save(self):
+        if self.demo_mode:
+            return
         self._save_after_id = None
         dev = self._get_selected_device()
         rw, rh = self._get_selected_resolution()
@@ -1900,6 +2779,16 @@ class ProCamApp:
         self.lbl_denoise.configure(text=f"{int(round(self.var_denoise.get()))}%")
         self.lbl_sharpen.configure(text=f"{int(round(self.var_sharpen.get()))}%")
 
+        # Atualiza HUD óptico do viewfinder
+        lens_short = LENS_BY_ID.get(self.var_lens_id.get(), LENS_PROFILES[0])[1]
+        fmt_short = self.var_format.get().split()[0]
+        _rw, rh = self._get_selected_resolution()
+        fps = self._get_selected_fps()
+        self.lbl_stage_hud.configure(text=f"{lens_short}  •  {z_txt}  •  {fmt_short}  •  {rh}p {fps}fps")
+
+    # -----------------------------------------------------------------------
+    # Handlers de Sliders, Presets e Opções
+    # -----------------------------------------------------------------------
     def _on_frame_slider(self, _val=None):
         self._apply_engine_params()
         self.engine.mark_lens_dirty()
@@ -1909,10 +2798,12 @@ class ProCamApp:
     def _on_format_change(self):
         self._apply_engine_params()
         self.engine.mark_layout_dirty()
+        self._update_all_labels()
         self._schedule_save()
 
     def _on_color_slider(self, _val=None):
         self.var_preset.set("Personalizado")
+        self._refresh_color_preset_ui()
         self._apply_color_params()
         self._update_all_labels()
         self._schedule_save()
@@ -1925,15 +2816,35 @@ class ProCamApp:
         self.var_gamma.set(g)
         self.var_temp.set(t)
         self.var_sat.set(s)
+        self._refresh_color_preset_ui()
         self._apply_color_params()
         self._update_all_labels()
         self._schedule_save()
+
+    def _refresh_color_preset_ui(self):
+        cur = self.var_preset.get()
+        for pname, btn in self._color_preset_btns.items():
+            if pname == cur:
+                btn.configure(
+                    fg_color=PALETTE["accent_cyan_dim"],
+                    hover_color="#15354E",
+                    border_color=PALETTE["accent_cyan"],
+                    text_color="#FFFFFF",
+                )
+            else:
+                btn.configure(
+                    fg_color=PALETTE["bg_elevated"],
+                    hover_color=PALETTE["bg_hover"],
+                    border_color=PALETTE["border"],
+                    text_color=PALETTE["text_secondary"],
+                )
 
     def reset_colors(self):
         self._apply_color_preset("Natural")
 
     def _on_clean_slider(self, _val=None):
         self._apply_engine_params()
+        self._refresh_clean_preset_ui()
         self._update_all_labels()
         self._schedule_save()
 
@@ -1941,17 +2852,66 @@ class ProCamApp:
         self.var_denoise.set(denoise_val)
         self.var_sharpen.set(sharpen_val)
         self._apply_engine_params()
+        self._refresh_clean_preset_ui()
         self._update_all_labels()
         self._schedule_save()
+
+    def _refresh_clean_preset_ui(self):
+        cur_d = int(round(self.var_denoise.get()))
+        cur_s = int(round(self.var_sharpen.get()))
+        for btn, dv, sv in self._clean_preset_btns:
+            if cur_d == dv and cur_s == sv:
+                btn.configure(
+                    fg_color=PALETTE["accent_cyan_dim"],
+                    hover_color="#15354E",
+                    border_color=PALETTE["accent_cyan"],
+                    text_color="#FFFFFF",
+                )
+            else:
+                btn.configure(
+                    fg_color=PALETTE["bg_elevated"],
+                    hover_color=PALETTE["bg_hover"],
+                    border_color=PALETTE["border"],
+                    text_color=PALETTE["text_secondary"],
+                )
+
+    def _toggle_preview_quick(self):
+        self.var_preview.set(not self.var_preview.get())
+        self._on_option_change()
+
+    def _refresh_preview_button_ui(self):
+        if self.var_preview.get():
+            self.btn_preview_quick.configure(
+                text="●  Preview",
+                fg_color=PALETTE["bg_elevated"],
+                hover_color=PALETTE["bg_hover"],
+                border_color=PALETTE["border_strong"],
+                text_color=PALETTE["accent_cyan"],
+            )
+        else:
+            self.btn_preview_quick.configure(
+                text="⚡ Econômico",
+                fg_color=PALETTE["warn_bg"],
+                hover_color="#3A2D10",
+                border_color=PALETTE["warn_border"],
+                text_color=PALETTE["warn_amber"],
+            )
 
     def _on_option_change(self):
         self._apply_engine_params()
         self.engine.mark_motion_reset()
+        self._refresh_preview_button_ui()
         if not self.var_preview.get():
-            self._draw_placeholder("⚡ Modo Econômico Ativo\n\nPreview pausado para economizar recursos.\nA câmera virtual continua transmitindo normalmente!")
+            self._draw_stage_placeholder(
+                title="Modo Econômico Ativo",
+                subtitle="Preview pausado para economizar GPU/CPU.\nA câmera virtual continua transmitindo em tempo real.",
+                accent=PALETTE["warn_amber"],
+                badge_text="⚡ ECO MODE • TRANSMISSÃO ATIVA",
+            )
         self._schedule_save()
 
     def _on_device_setting_changed(self):
+        self._update_all_labels()
         self._commit_save()
         if self.engine.running:
             self.start_camera()
@@ -1970,7 +2930,9 @@ class ProCamApp:
         self.var_pan_y.set(0.0)
         self._on_frame_slider()
 
-    # --- Interação no Preview ---
+    # -----------------------------------------------------------------------
+    # Interações Diretas no Viewfinder (Wheel Zoom, Drag Pan, 2x Reset)
+    # -----------------------------------------------------------------------
     def _on_preview_wheel(self, event):
         step = 0.12 if event.delta > 0 else -0.12
         self._set_zoom(self.var_zoom.get() + step)
@@ -1982,8 +2944,8 @@ class ProCamApp:
         if not self._drag_start:
             return
         sx, sy, spx, spy = self._drag_start
-        dx = (sx - event.x) / (PREVIEW_W * 0.4)
-        dy = (sy - event.y) / (PREVIEW_H * 0.4)
+        dx = (sx - event.x) / (STAGE_W * 0.4)
+        dy = (sy - event.y) / (STAGE_H * 0.4)
         self.var_pan_x.set(max(-1.0, min(1.0, spx + dx)))
         self.var_pan_y.set(max(-1.0, min(1.0, spy + dy)))
         self._on_frame_slider()
@@ -1991,20 +2953,45 @@ class ProCamApp:
     def _on_preview_drag_end(self, _event):
         self._drag_start = None
 
-    # --- Controle da Câmera ---
+    # -----------------------------------------------------------------------
+    # Controle da Câmera Virtual
+    # -----------------------------------------------------------------------
+    def _style_toggle_button(self, running: bool, label_override: str | None = None):
+        if running:
+            self.btn_toggle.configure(
+                text=label_override or "■  Parar",
+                fg_color=PALETTE["danger_bg"],
+                hover_color="#3E1B21",
+                border_color=PALETTE["danger_border"],
+                text_color=PALETTE["danger_red"],
+            )
+        else:
+            self.btn_toggle.configure(
+                text=label_override or "▶  Iniciar",
+                fg_color=PALETTE["live_green_bg"],
+                hover_color="#143523",
+                border_color=PALETTE["live_green_border"],
+                text_color=PALETTE["live_green"],
+            )
+
     def start_camera(self):
         dev = self._get_selected_device()
         rw, rh = self._get_selected_resolution()
         fps = self._get_selected_fps()
         self._apply_engine_params()
         self._apply_color_params()
-        self.btn_toggle.configure(text="■ Parar")
+        self._style_toggle_button(True)
         self.engine.start(dev, rw, rh, fps)
 
     def stop_camera(self):
         self.engine.stop()
-        self.btn_toggle.configure(text="▶ Iniciar")
-        self._draw_placeholder("Transmissão parada.\nClique em 'Iniciar' para ativar a câmera virtual.")
+        self._style_toggle_button(False)
+        self._draw_stage_placeholder(
+            title="Transmissão parada",
+            subtitle="Clique em 'Iniciar' no painel inferior para ativar a câmera virtual.",
+            accent=PALETTE["text_muted"],
+            badge_text="● STANDBY",
+        )
 
     def toggle_camera(self):
         if self.engine.running:
@@ -2032,58 +3019,60 @@ class ProCamApp:
         self.lbl_status.configure(text=message)
         if state == "live":
             self._update_live_badge()
-            self.btn_toggle.configure(text="■ Parar")
+            self._style_toggle_button(True)
+            self.lbl_status_dot.configure(text_color=PALETTE["live_green"])
             self._update_tray_icon(True)
         elif state == "connecting":
-            self.lbl_badge.configure(text="● CONECTANDO...", fg="#fbbf24", bg="#332811")
+            self.badge_frame.configure(fg_color=PALETTE["warn_bg"], border_color=PALETTE["warn_border"])
+            self.lbl_badge.configure(text="●  CONECTANDO...", text_color=PALETTE["warn_amber"])
+            self.lbl_status_dot.configure(text_color=PALETTE["warn_amber"])
             if self.var_preview.get():
-                self._draw_placeholder("Conectando à câmera...")
+                self._draw_stage_placeholder(
+                    title="Conectando à câmera...",
+                    subtitle="Abrindo fluxo de vídeo e iniciando OBS Virtual Camera.",
+                    accent=PALETTE["warn_amber"],
+                    badge_text="● INICIALIZANDO",
+                )
         elif state == "error":
-            self.lbl_badge.configure(text="● ERRO", fg="#f87171", bg="#3b1619")
-            self.btn_toggle.configure(text="▶ Reconectar")
-            self._draw_placeholder(f"⚠ {message}")
+            self.badge_frame.configure(fg_color=PALETTE["danger_bg"], border_color=PALETTE["danger_border"])
+            self.lbl_badge.configure(text="●  ERRO", text_color=PALETTE["danger_red"])
+            self.lbl_status_dot.configure(text_color=PALETTE["danger_red"])
+            self._style_toggle_button(False, "▶  Reconectar")
+            self._draw_stage_placeholder(
+                title="Não foi possível conectar",
+                subtitle=message,
+                accent=PALETTE["danger_red"],
+                badge_text="⚠ SINAL INTERROMPIDO",
+            )
             self._update_tray_icon(False)
         else:
-            self.lbl_badge.configure(text="● PARADO", fg="#94a3b8", bg="#1e293b")
-            self.btn_toggle.configure(text="▶ Iniciar")
+            self.badge_frame.configure(fg_color=PALETTE["bg_elevated"], border_color=PALETTE["border_strong"])
+            self.lbl_badge.configure(text="●  PARADO", text_color=PALETTE["text_secondary"])
+            self.lbl_status_dot.configure(text_color=PALETTE["text_muted"])
+            self._style_toggle_button(False)
             self._update_tray_icon(False)
-
-    def _draw_placeholder(self, text: str):
-        self._canvas_img_id = None
-        self.preview_canvas.delete("all")
-        self.preview_canvas.create_text(
-            PREVIEW_W // 2,
-            PREVIEW_H // 2,
-            text=text,
-            fill="#94a3b8",
-            font=("Segoe UI", 10),
-            width=PREVIEW_W - 40,
-            justify="center",
-        )
 
     def _ui_tick(self):
         if self.engine.running:
-            self.lbl_metrics.configure(
-                text=f"Cam: {self.engine.cam_fps:4.1f} FPS | Saída: {self.engine.out_fps:4.1f} FPS • {self.engine.proc_ms:3.1f} ms"
-            )
+            self.lbl_tel_cam.configure(text=f"{self.engine.cam_fps:4.1f} fps")
+            self.lbl_tel_out.configure(text=f"{self.engine.out_fps:4.1f} fps")
+            self.lbl_tel_ms.configure(text=f"{self.engine.proc_ms:4.1f} ms")
             if self.engine.preview_active:
                 frame_rgb, seq = self.engine.get_preview_frame(self._last_preview_seq)
                 if frame_rgb is not None:
                     self._last_preview_seq = seq
-                    img = Image.fromarray(frame_rgb)
-                    self._photo_ref = ImageTk.PhotoImage(image=img)
-                    if self._canvas_img_id is None:
-                        self.preview_canvas.delete("all")
-                        self._canvas_img_id = self.preview_canvas.create_image(0, 0, anchor="nw", image=self._photo_ref)
-                    else:
-                        self.preview_canvas.itemconfig(self._canvas_img_id, image=self._photo_ref)
+                    self._render_live_frame_to_stage(frame_rgb)
         else:
-            self.lbl_metrics.configure(text="Cam: 0.0 FPS | Saída: 0.0 FPS • 0.0 ms")
+            self.lbl_tel_cam.configure(text=" 0.0 fps")
+            self.lbl_tel_out.configure(text=" 0.0 fps")
+            self.lbl_tel_ms.configure(text=" 0.0 ms")
 
         interval = 45 if (self.engine.running and self.engine.preview_active) else 350
         self.root.after(interval, self._ui_tick)
 
-    # --- Bandeja do Sistema ---
+    # -----------------------------------------------------------------------
+    # Bandeja do Sistema (pystray) & Economia de Recursos
+    # -----------------------------------------------------------------------
     def _on_window_unmap(self, event):
         if event.widget is self.root and self.root.state() == "iconic":
             self.engine.preview_active = False
@@ -2131,15 +3120,183 @@ class ProCamApp:
                 pass
         self.root.destroy()
 
+    # -----------------------------------------------------------------------
+    # Modo Demonstração para Captura Segura (sem acessar webcam física)
+    # -----------------------------------------------------------------------
+    def _setup_demo_showcase(self):
+        self.var_up_engine.set("rtx" if IS_RTX else ("fsr" if GPU_AVAILABLE else "off"))
+        self.var_lens_id.set("85mm")
+        self.var_zoom.set(2.0)
+        self.var_lens_dist.set(-14.0)
+        self.var_lens_bokeh.set(45.0)
+        self.var_res.set(RESOLUTIONS[0][0])
+        self.var_fps.set("60 FPS")
+        self.var_preview.set(True)
+
+        self._refresh_lens_ui()
+        self._refresh_upscale_ui()
+        self._refresh_preview_button_ui()
+        self._update_all_labels()
+
+        accel = f"GPU {GPU_NAME}" if GPU_AVAILABLE else "CPU"
+        up_tag = " • RTX" if IS_RTX else (" • FSR" if GPU_AVAILABLE else "")
+        up_full = " • RTX Super-Res" if IS_RTX else (" • AMD FSR" if GPU_AVAILABLE else "")
+        self.badge_frame.configure(fg_color=PALETTE["live_green_bg"], border_color=PALETTE["live_green_border"])
+        self.lbl_badge.configure(text=f"●  AO VIVO  •  {accel}{up_tag}", text_color=PALETTE["live_green"])
+        self.lbl_tel_cam.configure(text="30.0 fps")
+        self.lbl_tel_out.configure(text="60.0 fps")
+        self.lbl_tel_ms.configure(text=" 6.3 ms")
+        self.lbl_status_dot.configure(text_color=PALETTE["live_green"])
+        self.lbl_status.configure(text=f"Transmitindo → OBS Virtual Camera (1920x1080 • MSMF • {accel}{up_full})")
+        self._style_toggle_button(True)
+
+        self._draw_stage_placeholder(
+            title="ProCam AO VIVO → OBS Virtual Camera",
+            subtitle=f"1920×1080 @ 60 FPS  •  Lente 85mm Retrato  •  {accel} OpenCL\n(Preview oculto para privacidade na captura)",
+            accent=PALETTE["live_green"],
+            badge_text="● REC  •  16:9 VIEWFINDER",
+        )
+
+
+def _capture_window_png(window: ctk.CTk, out_path: str) -> None:
+    """Captura a janela renderizada diretamente via Win32 PrintWindow (DWM/GDI)."""
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    window.update_idletasks()
+    window.update()
+
+    hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+    if not hwnd:
+        hwnd = window.winfo_id()
+
+    class RECT(ctypes.Structure):
+        _fields_ = [
+            ("left", ctypes.c_long),
+            ("top", ctypes.c_long),
+            ("right", ctypes.c_long),
+            ("bottom", ctypes.c_long),
+        ]
+
+    class BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [
+            ("biSize", ctypes.c_uint32),
+            ("biWidth", ctypes.c_int32),
+            ("biHeight", ctypes.c_int32),
+            ("biPlanes", ctypes.c_uint16),
+            ("biBitCount", ctypes.c_uint16),
+            ("biCompression", ctypes.c_uint32),
+            ("biSizeImage", ctypes.c_uint32),
+            ("biXPelsPerMeter", ctypes.c_int32),
+            ("biYPelsPerMeter", ctypes.c_int32),
+            ("biClrUsed", ctypes.c_uint32),
+            ("biClrImportant", ctypes.c_uint32),
+        ]
+
+    rect = RECT()
+    ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    width = max(1, rect.right - rect.left)
+    height = max(1, rect.bottom - rect.top)
+
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    user32.GetWindowDC.restype = ctypes.c_void_p
+    gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
+    gdi32.CreateDIBSection.restype = ctypes.c_void_p
+    gdi32.SelectObject.restype = ctypes.c_void_p
+
+    hdc_win = user32.GetWindowDC(ctypes.c_void_p(hwnd))
+    hdc_mem = gdi32.CreateCompatibleDC(ctypes.c_void_p(hdc_win))
+
+    bmi = BITMAPINFOHEADER()
+    bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+    bmi.biWidth = width
+    bmi.biHeight = -height  # top-down DIB
+    bmi.biPlanes = 1
+    bmi.biBitCount = 32
+    bmi.biCompression = 0  # BI_RGB
+
+    bits_ptr = ctypes.c_void_p()
+    hbm = gdi32.CreateDIBSection(
+        ctypes.c_void_p(hdc_mem),
+        ctypes.byref(bmi),
+        0,
+        ctypes.byref(bits_ptr),
+        None,
+        0,
+    )
+    old_obj = gdi32.SelectObject(ctypes.c_void_p(hdc_mem), ctypes.c_void_p(hbm))
+
+    try:
+        # PW_RENDERFULLCONTENT = 2 captura composição DWM + barra de título escura
+        ok = user32.PrintWindow(ctypes.c_void_p(hwnd), ctypes.c_void_p(hdc_mem), 2)
+        if not ok:
+            user32.PrintWindow(ctypes.c_void_p(hwnd), ctypes.c_void_p(hdc_mem), 0)
+
+        buf = ctypes.string_at(bits_ptr.value, width * height * 4)
+        img = Image.frombuffer("RGBA", (width, height), buf, "raw", "BGRA", 0, 1).convert("RGB")
+
+        # Recorta a borda invisível lateral/inferior de sombra do Windows 10/11 se presente
+        ext = RECT()
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(ext), ctypes.sizeof(ext)) == 0:
+            crop_l = max(0, ext.left - rect.left)
+            crop_t = max(0, ext.top - rect.top)
+            crop_r = min(width, ext.right - rect.left)
+            crop_b = min(height, ext.bottom - rect.top)
+            if crop_r > crop_l + 100 and crop_b > crop_t + 100:
+                img = img.crop((crop_l, crop_t, crop_r, crop_b))
+
+        img.save(out_path)
+    finally:
+        gdi32.SelectObject(ctypes.c_void_p(hdc_mem), ctypes.c_void_p(old_obj))
+        gdi32.DeleteObject(ctypes.c_void_p(hbm))
+        gdi32.DeleteDC(ctypes.c_void_p(hdc_mem))
+        user32.ReleaseDC(ctypes.c_void_p(hwnd), ctypes.c_void_p(hdc_win))
+
 
 def main():
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        pass
+    ctk.set_appearance_mode("dark")
+    ctk.set_default_color_theme("blue")
 
-    root = tk.Tk()
-    ProCamApp(root)
+    demo_out = None
+    demo_tab = None
+    if "--screenshot-demo" in sys.argv:
+        idx = sys.argv.index("--screenshot-demo")
+        if idx + 1 < len(sys.argv):
+            demo_out = sys.argv[idx + 1]
+    if "--tab" in sys.argv:
+        idx = sys.argv.index("--tab")
+        if idx + 1 < len(sys.argv):
+            demo_tab = sys.argv[idx + 1]
+
+    root = ctk.CTk()
+    app = ProCamStudioApp(root, demo_mode=bool(demo_out))
+
+    # Centraliza a janela na tela após medir layout real
+    root.update_idletasks()
+    req_w = max(1144, root.winfo_reqwidth())
+    req_h = max(618, root.winfo_reqheight())
+    scr_w = root.winfo_screenwidth()
+    scr_h = root.winfo_screenheight()
+    pos_x = max(20, (scr_w - req_w) // 2)
+    pos_y = max(20, (scr_h - req_h) // 2 - 20)
+    root.geometry(f"{req_w}x{req_h}+{pos_x}+{pos_y}")
+    _apply_windows_dark_titlebar(root, PALETTE["bg_app"])
+
+    if demo_out:
+        if demo_tab and demo_tab in app._tab_frames:
+            app.nav_tabs.set(demo_tab)
+            app._switch_tab(demo_tab)
+
+        def _do_shot():
+            try:
+                root.lift()
+                root.update_idletasks()
+                root.update()
+                _capture_window_png(root, demo_out)
+            finally:
+                root.destroy()
+
+        root.after(450, _do_shot)
+
     root.mainloop()
 
 

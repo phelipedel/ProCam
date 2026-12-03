@@ -11,11 +11,17 @@ Transmita direto para a **OBS Virtual Camera** (com o OBS fechado!) e use no **D
 
 ---
 
-## 📸 Interface do ProCam
+## 📸 Interface do ProCam (v1.4 — Obsidian Studio)
 
-| Lentes (mm) | FSR / RTX Super-Res | Formato & Zoom |
-| :---: | :---: | :---: |
-| <img src="./assets/procam-main.png" alt="ProCam — Aba Lentes (mm)" width="260" /> | <img src="./assets/procam-fsr-rtx.png" alt="ProCam — Aba FSR / RTX" width="260" /> | <img src="./assets/procam-formato.png" alt="ProCam — Aba Formato & Zoom" width="260" /> |
+<p align="center">
+  <img src="./assets/procam-main.png" alt="ProCam v1.4 — Painel Obsidian Studio (Lentes mm)" width="840" />
+</p>
+
+| FSR / RTX Super-Res | Formato, Câmera & Enquadramento |
+| :---: | :---: |
+| <img src="./assets/procam-fsr-rtx.png" alt="ProCam v1.4 — Aba FSR / RTX" width="420" /> | <img src="./assets/procam-formato.png" alt="ProCam v1.4 — Aba Formato" width="420" /> |
+
+> **Novo na v1.4:** layout widescreen em 2 colunas (*Obsidian Studio*) com barra de título escura nativa no Windows 10/11, viewfinder 16:9 arredondado (`656×368`) com HUD óptico ao vivo, telemetria tabular (`CAM`, `SAÍDA`, `LAT`), switches modernos e **duplo clique nas pílulas de valor para resetar sliders individualmente**.
 
 ---
 

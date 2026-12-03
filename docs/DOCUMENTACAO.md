@@ -1,6 +1,6 @@
-# Documentação Técnica — ProCam v1.3
+# Documentação Técnica — ProCam v1.4
 
-Este documento detalha a arquitetura interna, decisões de engenharia, pipeline de processamento de vídeo em tempo real, recursos ópticos e guia de solução de problemas do **ProCam**.
+Este documento detalha a arquitetura interna, decisões de engenharia, pipeline de processamento de vídeo em tempo real, recursos ópticos, design da interface *Obsidian Studio* e guia de solução de problemas do **ProCam**.
 
 ---
 
@@ -45,9 +45,10 @@ O **ProCam** foi projetado para oferecer qualidade de estúdio e controles de c�
 - **Envio nativo em `I420`:** A `OBS Virtual Camera` opera internamente em `NV12`. Converter `BGR → I420` diretamente na GPU reduz pela metade os bytes transferidos da VRAM para a RAM (1,5 bytes/px em vez de 3 bytes/px) e acelera o envio pelo `pyvirtualcam`.
 - **Buffers pré-alocados:** Todos os arrays auxiliares (`out_buf`, `i420_buf`, `p_i420`, buffers de bokeh e denoise) são alocados uma única vez fora do loop principal, evitando pausas do *Garbage Collector*.
 
-### 2.3 Preview Mini-I420 e Modo Econômico
-- O preview na interface Tkinter é limitado a ~22 FPS (`45 ms`) e construído em **mini-I420 (`512x288`)** reduzindo os planos `Y`, `U` e `V` antes da conversão para `RGB` (~0,25 ms mesmo quando a transmissão está em 1920x1080).
-- Ao desmarcar **Preview**, minimizar a janela ou enviá-la para a **Bandeja do Sistema (`pystray`)**, toda a renderização da interface é pausada enquanto a câmera virtual continua transmitindo normalmente.
+### 2.3 Preview Mini-I420 (`656×368`) e Modo Econômico
+- O preview na interface *Obsidian Studio* (`CustomTkinter`) é limitado a ~22 FPS (`45 ms`) e construído em **mini-I420 (`656×368`)** no tamanho exato do visor 16:9 (reduzindo os planos `Y` com `INTER_LINEAR` e `U/V` antes da conversão para `RGB`, eliminando redimensionamento extra na PIL e mantendo o custo abaixo de ~0,4 ms mesmo em 1080p).
+- A janela aplica barra de título escura nativa do Windows 10/11 via `DwmSetWindowAttribute` e máscara alpha suave pré-calculada para os cantos arredondados do visor.
+- Ao alternar para **Modo Econômico**, minimizar a janela ou enviá-la para a **Bandeja do Sistema (`pystray`)**, toda a renderização da interface é pausada enquanto a câmera virtual continua transmitindo normalmente.
 
 ---
 
